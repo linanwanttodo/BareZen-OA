@@ -135,11 +135,32 @@ BareZen-OA/
 | 变量 | 默认值 | 说明 |
 |:---|:---|:---|
 | `DB_PASSWORD` | 无（必填） | MySQL 密码，未设置时 compose 直接报错 |
+| `DB_SSL_MODE` | prod REQUIRED / dev PREFERRED | 连接加密档位：`REQUIRED` 加密不校验证书（自签证书的容器库）；`PREFERRED` 能加密则加密（本地/内网）；`DISABLED` 明确不加密 |
 | `REDIS_PASSWORD` | 无（必填） | Redis 密码，未设置时 compose 直接报错 |
 | `SPRING_PROFILES_ACTIVE` | prod | 本地开发需显式设为 dev |
 | `JWT_SECRET` | 无（必填） | 生产用 `openssl rand -base64 32` |
 | `AUTH_REGISTER_ENABLED` | false | 开放注册开关 |
 | `CORS_ALLOWED_ORIGINS` | 空（prod 启动失败） | 生产必须配置具体域名，如 `https://oa.example.com` |
+
+## 单实例部署形态
+
+**当前版本为单实例部署形态，不支持直接横向扩展到多个后端实例。** 启动日志会打印调度模式（`调度模式: name=..., clustered=false`），运维核对时以此为准。
+
+以下能力依赖单实例，多实例部署会出问题：
+
+| 能力 | 现状 | 多实例时的表现 |
+|:---|:---|:---|
+| Quartz 定时任务 | 内存 JobStore（日志实例名带 NON_CLUSTERED） | 每个实例各自调度同一任务：重复发提醒、重复发库存预警 |
+| WebSocket 在线状态 | 单机内存会话表，跨实例推送靠 Redis 发布订阅 | 送达率取决于订阅端，目标用户连在另一实例时可能收不到实时推送 |
+| 调度器分布式锁 | Redis SET NX（Redis 故障时跳过本次执行） | 多实例竞争同把锁，正常；但 Quartz 层仍会重复触发 |
+
+**多实例改造路径**（按顺序做，缺一不可）：
+
+1. Quartz 换 JDBC JobStore（`spring.quartz.job-store-type=jdbc` + 建表脚本）或改为「仅一个实例跑调度 + 其他实例不启用」
+2. WebSocket 在线状态改集中存储（Redis Hash），跨实例推送走 Redis 发布订阅
+3. 会话/限流/黑名单已在 Redis，无需改造
+
+**Redis 是全局关键依赖**：多实例必须共用一套外部 Redis，不允许各实例本地各起一个。Redis 短暂不可用时：黑名单查询 fail-closed（请求返回 503）、限流降级为本地窗口（口径放宽）、定时任务锁失败跳过本轮执行。
 
 ## 安全注意事项
 
@@ -149,6 +170,7 @@ BareZen-OA/
 4. **注册**：生产建议关闭开放注册（默认关闭）
 5. **文件下载**：管理员私有文件需登录才能访问
 6. **端口暴露**：compose 已把 MySQL/Redis/应用端口绑定到 127.0.0.1，对外统一由 Nginx 反向代理
+7. **跨域与续期头**：前后端建议同源部署（Nginx 反代同域下不涉及 CORS）。跨域部署时后端 CORS 已配置暴露 `X-Access-Token`（滑动续期头），若自行实现网关必须原样透传该响应头，否则前端续期静默失效
 
 ## 许可
 
