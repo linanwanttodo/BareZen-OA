@@ -10,12 +10,12 @@ server:
   port: ${SERVER_PORT:8080}
 
 # ---- 日志级别与文件轮转 ----
-# 生产环境使用 INFO 级别，仅记录业务关键信息；
-# 日志写入文件并按大小/时间轮转，避免磁盘写满。
+# 业务 INFO（登录、审批、备份自检等审计日志）必须落盘；
+# 若出现噪音按包级别单独压低，不要整体关闭项目日志。
 logging:
   level:
     root: INFO
-    com.linan: WARN                         # 项目代码只输出 WARN 及以上级别
+    com.linan: INFO                         # 项目代码输出 INFO 及以上级别
     org.springframework: WARN               # Spring 框架只输出 WARN 及以上级别
   file:
     name: ${LOG_FILE:logs/barezen.log}      # 日志文件路径，可通过环境变量覆盖
@@ -36,7 +36,7 @@ mybatis-plus:
 # 生产环境的连接池参数应在压测后根据实际负载调整。
 spring:
   datasource:
-    url: jdbc:mysql://${DB_HOST}:${DB_PORT:3306}/${DB_NAME}?useUnicode=true&characterEncoding=utf-8&useSSL=true&serverTimezone=Asia/Shanghai
+    url: jdbc:mysql://${DB_HOST}:${DB_PORT:3306}/${DB_NAME}?useUnicode=true&characterEncoding=utf-8&sslMode=${DB_SSL_MODE:REQUIRED}&serverTimezone=Asia/Shanghai
     username: ${DB_USER}
     password: ${DB_PASSWORD}
     hikari:

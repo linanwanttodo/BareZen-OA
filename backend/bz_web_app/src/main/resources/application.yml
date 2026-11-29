@@ -54,8 +54,10 @@ spring:
   # ---- 数据源配置 ----
   # MySQL 8.0 数据库连接（连接 Docker 中启动的 zen-mysql 容器）
   # 生产请通过环境变量覆盖：DB_HOST / DB_PORT / DB_NAME / DB_USER / DB_PASSWORD
+  # sslMode 三档：REQUIRED 加密不校验证书（默认，配自签证书的容器库）；PREFERRED 能加密则加密
+  # （本地/内网库）；DISABLED 明确不加密。用 DB_SSL_MODE 环境变量覆盖。
   datasource:
-    url: jdbc:mysql://${DB_HOST:localhost}:${DB_PORT:3306}/${DB_NAME:barezen_oa}?useUnicode=true&characterEncoding=utf-8&useSSL=true&serverTimezone=Asia/Shanghai
+    url: jdbc:mysql://${DB_HOST:localhost}:${DB_PORT:3306}/${DB_NAME:barezen_oa}?useUnicode=true&characterEncoding=utf-8&sslMode=${DB_SSL_MODE:REQUIRED}&serverTimezone=Asia/Shanghai
     username: ${DB_USER:root}
     # 密码不设公共默认值（弱默认值已移除）：本地开发默认密码在 application-dev.yml，
     # 生产环境（application-prod.yml）同样无默认——缺失 DB_PASSWORD 时启动直接失败（fail-fast），
@@ -88,6 +90,9 @@ spring:
     properties:
       mail.smtp.ssl.enable: ${MAIL_SMTP_SSL:true}
       mail.smtp.auth: ${MAIL_SMTP_AUTH:true}
+      mail.smtp.connectiontimeout: 10000
+      mail.smtp.timeout: 10000
+      mail.smtp.writetimeout: 10000
 
   # ---- Jackson JSON 序列化配置 ----
   jackson:
