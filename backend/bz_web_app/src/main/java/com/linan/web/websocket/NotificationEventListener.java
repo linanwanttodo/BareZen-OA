@@ -6,9 +6,10 @@ import com.linan.core.mail.MailService;
 import com.linan.system.entity.SysUser;
 import com.linan.system.mapper.SysUserMapper;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.context.event.EventListener;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.event.TransactionPhase;
+import org.springframework.transaction.event.TransactionalEventListener;
 
 import java.util.List;
 
@@ -45,7 +46,7 @@ public class NotificationEventListener {
      * 异步处理公告发布事件：站内广播实时通知；仅当 mail=true 时向全员有邮箱用户发邮件，不阻塞发布请求
      */
     @Async
-    @EventListener
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)
     public void onNoticePublished(NoticePublishEvent event) {
         String title = event.getTitle() != null ? event.getTitle() : "新公告";
         notificationService.broadcast(title, event.getContent());

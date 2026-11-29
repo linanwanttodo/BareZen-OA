@@ -6,9 +6,13 @@ import org.junit.jupiter.api.Test;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.mock.env.MockEnvironment;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.web.cors.CorsConfiguration;
+import org.springframework.web.servlet.config.annotation.CorsRegistry;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * WebMvcConfig 安全配置单元测试。
@@ -59,5 +63,25 @@ class WebMvcConfigTest {
         ReflectionTestUtils.setField(config, "allowedOrigins", "");
 
         assertDoesNotThrow(config::validateProdCors);
+    }
+
+    @Test
+    @DisplayName("CORS 暴露 X-Access-Token 滑动续期头")
+    void addCorsMappings_exposesAccessTokenHeader() {
+        WebMvcConfig config = newConfig();
+        TestCorsRegistry registry = new TestCorsRegistry();
+
+        config.addCorsMappings(registry);
+
+        CorsConfiguration cors = registry.configs().get("/api/**");
+        assertNotNull(cors);
+        assertTrue(cors.getExposedHeaders().contains("X-Access-Token"));
+    }
+
+    /** 用于读取 getCorsConfigurations() 的 protected 结果 */
+    static class TestCorsRegistry extends CorsRegistry {
+        java.util.Map<String, CorsConfiguration> configs() {
+            return getCorsConfigurations();
+        }
     }
 }

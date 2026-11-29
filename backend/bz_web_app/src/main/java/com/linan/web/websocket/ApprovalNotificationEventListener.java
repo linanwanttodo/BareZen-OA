@@ -6,9 +6,10 @@ import com.linan.system.entity.SysUser;
 import com.linan.system.mapper.SysUserMapper;
 import com.linan.system.service.ISysMessageService;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.context.event.EventListener;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.event.TransactionPhase;
+import org.springframework.transaction.event.TransactionalEventListener;
 import org.springframework.util.StringUtils;
 
 /**
@@ -51,7 +52,7 @@ public class ApprovalNotificationEventListener {
      * （发布方显式选择邮件渠道）时再发邮件，不阻塞审批请求
      */
     @Async
-    @EventListener
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)
     public void onApprovalCompleted(ApprovalCompletedEvent event) {
         if (event.getUserId() == null) {
             return;

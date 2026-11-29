@@ -4,9 +4,10 @@ import com.linan.core.common.event.ApprovalCompletedEvent;
 import com.linan.core.common.event.NoticePublishEvent;
 import com.linan.system.service.ISysWebhookService;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.context.event.EventListener;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.event.TransactionPhase;
+import org.springframework.transaction.event.TransactionalEventListener;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -37,7 +38,7 @@ public class WebhookEventListener {
      * 审批完成 → 推送 approval.completed 事件
      */
     @Async
-    @EventListener
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)
     public void onApprovalCompleted(ApprovalCompletedEvent event) {
         Map<String, Object> payload = new HashMap<>();
         payload.put("userId", event.getUserId());
@@ -50,7 +51,8 @@ public class WebhookEventListener {
     /**
      * 公告发布 → 推送 notice.published 事件
      */
-    @EventListener
+    @Async
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)
     public void onNoticePublished(NoticePublishEvent event) {
         Map<String, Object> payload = new HashMap<>();
         payload.put("title", event.getTitle());

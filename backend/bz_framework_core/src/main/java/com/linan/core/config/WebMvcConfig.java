@@ -138,6 +138,8 @@ public class WebMvcConfig implements WebMvcConfigurer {
         var cors = registry.addMapping("/api/**")
                 .allowedMethods("GET", "POST", "PUT", "DELETE", "OPTIONS")
                 .allowedHeaders("*")
+                // 滑动续期头必须显式暴露，否则跨域部署时浏览器 JS 读不到（request.ts 检测该头更新令牌）
+                .exposedHeaders("X-Access-Token")
                 .maxAge(3600);
 
         if (StringUtils.hasText(allowedOrigins)) {
