@@ -1,5 +1,3 @@
-version: '3.8'
-
 services:
   # ============================================
   # MySQL 8.0 数据库服务
@@ -12,8 +10,9 @@ services:
       MYSQL_ROOT_PASSWORD: ${DB_PASSWORD:?请设置 DB_PASSWORD 环境变量（勿使用默认弱口令）}
       MYSQL_DATABASE: barezen_oa
       TZ: Asia/Shanghai
+    # 仅绑定回环地址：数据库不对公网暴露，需要远程连接时通过 SSH 隧道
     ports:
-      - "3306:3306"
+      - "127.0.0.1:3306:3306"
     volumes:
       - ./data/mysql:/var/lib/mysql
     command:
@@ -23,10 +22,10 @@ services:
     networks:
       - zen-network
     healthcheck:
-      test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p\"$${MYSQL_ROOT_PASSWORD}\" --silent"]
       interval: 10s
       timeout: 5s
-      retries: 5
+      retries: 10
     restart: unless-stopped
 
   # ============================================
@@ -35,17 +34,28 @@ services:
   redis:
     image: redis:7.0
     container_name: zen-redis
+    environment:
+      # 密码由外部注入，缺失时 compose 直接报错
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?请设置 REDIS_PASSWORD 环境变量}
+    # 仅绑定回环地址：Redis 存有会话黑名单与登录计数，暴露公网等于交出系统控制权
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     volumes:
       - ./data/redis:/data
+    # 强制密码认证，开启 AOF 持久化
+    command:
+      - redis-server
+      - --requirepass
+      - ${REDIS_PASSWORD:?请设置 REDIS_PASSWORD 环境变量}
+      - --appendonly
+      - "yes"
     networks:
       - zen-network
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ["CMD-SHELL", "redis-cli --no-auth-warning -a \"$${REDIS_PASSWORD}\" ping | grep -q PONG"]
       interval: 10s
       timeout: 5s
-      retries: 5
+      retries: 10
     restart: unless-stopped
 
   # ============================================
@@ -56,8 +66,9 @@ services:
       context: .
       dockerfile: Dockerfile
     container_name: zen-app
+    # 仅绑定回环地址：对外由宿主机 Nginx 反向代理并终止 HTTPS
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"
     environment:
       # 数据库连接（Docker 网络内通过服务名访问）
       DB_HOST: mysql
@@ -68,7 +79,7 @@ services:
       # Redis 连接（Docker 网络内通过服务名访问）
       REDIS_HOST: redis
       REDIS_PORT: 6379
-      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?请设置 REDIS_PASSWORD 环境变量}
       # JWT 密钥必须显式注入，禁止内联默认值（生产环境至少 32 字符强随机）
       JWT_SECRET: ${JWT_SECRET:?请设置 JWT_SECRET 环境变量}
       JWT_EXPIRATION: ${JWT_EXPIRATION:-86400000}
@@ -78,10 +89,16 @@ services:
       # WebSocket 允许来源（生产必须配置，缺失时应用启动 fail-fast）
       WEBSOCKET_ALLOWED_ORIGINS: ${WEBSOCKET_ALLOWED_ORIGINS:-}
       BAREZEN_UPLOAD_PATH: /app/uploads
+      # 备份目录与 app-backup 卷保持一致（barezen.backup-path）
+      BAREZEN_BACKUP_PATH: /app/backup
       # 时区
       TZ: Asia/Shanghai
     volumes:
       - app-uploads:/app/uploads
+      - app-logs:/app/logs
+      - app-backup:/app/backup
+    # 内存上限：JVM 按 MaxRAMPercentage=70 计算堆，二者需配套
+    mem_limit: 1g
     depends_on:
       mysql:
         condition: service_healthy
@@ -97,3 +114,5 @@ networks:
 
 volumes:
   app-uploads:
+  app-logs:
+  app-backup:

@@ -26,29 +26,41 @@ FROM eclipse-temurin:21-jre-alpine
 # 安全：使用非 root 用户运行
 RUN addgroup -S appgroup && adduser -S appuser -G appgroup
 
+# 运行期依赖：
+# curl    健康检查
+# mariadb-client  提供 mysqldump（DbBackupServiceImpl 依赖外部命令）
+# tzdata  使 TZ=Asia/Shanghai 生效（alpine 基础镜像默认无时区库）
+RUN apk add --no-cache curl mariadb-client tzdata
+
 WORKDIR /app
 
 # 只复制构建产物（Fat Jar），不需要 libs/
 COPY --from=builder /app/bz_web_app/build/libs/*.jar app.jar
 
-# 健康检查
-RUN apk add --no-cache curl
-HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
-    CMD curl -sf http://localhost:8080/api/common/v1/health || exit 1
+# 上传/日志/备份目录必须预先存在且归 appuser 所有。
+# 若目录不存在，Docker 挂载命名卷时会以 root:root 创建空目录，appuser 无法写入，
+# 表现为上传失败、文件日志缺失。此处一次性创建并授权。
+RUN mkdir -p /app/uploads /app/logs /app/backup \
+    && chown -R appuser:appgroup /app
 
 EXPOSE 8080
 
 ENV TZ=Asia/Shanghai
 ENV SPRING_PROFILES_ACTIVE=prod
+ENV SERVER_PORT=8080
+
+# 健康检查使用 shell 形式，便于读取 SERVER_PORT
+HEALTHCHECK --interval=30s --timeout=5s --start-period=40s --retries=3 \
+    CMD curl -sf "http://localhost:${SERVER_PORT}/api/common/v1/health" || exit 1
 
 # 使用非 root 用户
 USER appuser
 
-# JVM 优化：启用虚拟线程、使用 G1GC、设置内存限制
+# JVM：按容器内存上限比例分配堆（配合 compose 的 mem_limit），避免固定 -Xmx 与容器限制不一致
 ENTRYPOINT ["java", \
     "-jar", \
-    "-Xms256m", \
-    "-Xmx512m", \
+    "-XX:InitialRAMPercentage=25", \
+    "-XX:MaxRAMPercentage=70", \
     "-XX:+UseG1GC", \
     "-XX:MaxGCPauseMillis=200", \
     "-XX:+ExitOnOutOfMemoryError", \

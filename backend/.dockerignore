@@ -1,0 +1,15 @@
+# 构建上下文裁剪：避免把运行期数据、构建产物与日志打进镜像层
+.git
+.gitignore
+.gradle
+**/build/
+**/.gradle/
+data/
+logs/
+backup/
+uploads/
+*.log
+*.md
+Dockerfile
+docker-compose.yml
+.dockerignore

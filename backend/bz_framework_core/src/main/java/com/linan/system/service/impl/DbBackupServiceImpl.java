@@ -1,6 +1,7 @@
 package com.linan.system.service.impl;
 
 import com.linan.system.service.IDbBackupService;
+import jakarta.annotation.PostConstruct;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -52,8 +53,22 @@ public class DbBackupServiceImpl implements IDbBackupService {
     @Qualifier("asyncTaskExecutor")
     private Executor asyncTaskExecutor;
 
-    /** 备份文件存储目录 */
-    private static final String BACKUP_DIR = System.getProperty("user.dir") + "/backup/";
+    /** 备份文件存储目录（以分隔符结尾），由 {@link #resolveBackupDir()} 初始化 */
+    private String backupDir;
+
+    /** mysqldump 可执行文件，允许通过配置指向 mariadb-dump 等兼容客户端 */
+    @Value("${barezen.mysqldump-command:mysqldump}")
+    private String mysqldumpCommand;
+
+    /** 备份目录配置；为空时回退到 <工作目录>/backup/ */
+    @Value("${barezen.backup-path:}")
+    private String backupPathConfig;
+
+    /** mysqldump 是否可用，启动时探测一次，缺失时备份接口给出明确提示而不是执行到一半失败 */
+    private volatile boolean mysqldumpAvailable;
+
+    /** 探测结果只在首次缺失时打一次 ERROR，避免每次备份都刷日志 */
+    private volatile boolean mysqldumpWarningLogged;
 
     /** 备份保留天数 */
     private static final int RETENTION_DAYS = 30;
@@ -61,36 +76,122 @@ public class DbBackupServiceImpl implements IDbBackupService {
     /** mysqldump 执行超时（分钟），避免进程挂起时调用线程永久阻塞 */
     private static final long BACKUP_TIMEOUT_MINUTES = 10;
 
+    /**
+     * 解析备份目录并探测 mysqldump 是否可用。
+     *
+     * <p>备份目录优先取 {@code barezen.backup-path}（容器部署时指向挂载卷 /app/backup），
+     * 未配置时回退到工作目录下的 backup/。目录在本方法内建好并校验可写，
+     * 避免到点备份时才发现无写入权限。</p>
+     */
+    @PostConstruct
+    public void initBackupEnvironment() {
+        String configured = backupPathConfig == null ? "" : backupPathConfig.trim();
+        String base = configured.isEmpty() ? System.getProperty("user.dir") + "/backup" : configured;
+        if (!base.endsWith("/") && !base.endsWith("\\")) {
+            base = base + "/";
+        }
+        this.backupDir = base;
+
+        File dir = new File(backupDir);
+        if (!dir.exists() && !dir.mkdirs()) {
+            log.error("数据库备份目录创建失败: {}（请检查挂载卷与目录权限）", dir.getAbsolutePath());
+        } else if (!dir.canWrite()) {
+            log.error("数据库备份目录不可写: {}（请确认运行用户对该目录有写权限）", dir.getAbsolutePath());
+        }
+
+        this.mysqldumpAvailable = probeMysqldump();
+        if (mysqldumpAvailable) {
+            log.info("数据库备份环境就绪: dir={}, dumpCommand={}", dir.getAbsolutePath(), mysqldumpCommand);
+        }
+    }
+
+    /**
+     * 探测 mysqldump 是否可执行。
+     *
+     * @return true 表示命令可正常输出版本号
+     */
+    private boolean probeMysqldump() {
+        try {
+            Process process = new ProcessBuilder(mysqldumpCommand, "--version")
+                    .redirectErrorStream(true)
+                    .start();
+            boolean finished = process.waitFor(5, TimeUnit.SECONDS);
+            if (!finished) {
+                process.destroyForcibly();
+                log.error("mysqldump 探测超时，备份功能不可用: {}", mysqldumpCommand);
+                return false;
+            }
+            if (process.exitValue() == 0) {
+                return true;
+            }
+            log.error("mysqldump 不可用（退出码 {}），备份功能不可用。容器镜像需安装 mariadb-client，"
+                    + "或通过 barezen.mysqldump-command 指向可用的客户端", process.exitValue());
+            return false;
+        } catch (IOException e) {
+            log.error("mysqldump 不可用（{}），备份功能不可用。容器镜像需安装 mariadb-client，"
+                    + "或通过 barezen.mysqldump-command 指向可用的客户端", e.getMessage());
+            return false;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
+    }
+
     @Override
     public Map<String, Object> createBackup() {
         Map<String, Object> result = new HashMap<>();
         // 临时 my.cnf 配置文件路径
         Path tempCnfPath = null;
         try {
-            // 确保备份目录存在
-            File dir = new File(BACKUP_DIR);
-            if (!dir.exists()) {
-                dir.mkdirs();
+            // mysqldump 缺失时明确拒绝，避免用户看到“执行失败 退出码 2”的朦胧错误
+            if (!mysqldumpAvailable) {
+                if (!mysqldumpWarningLogged) {
+                    mysqldumpWarningLogged = true;
+                    log.error("备份请求被拒绝: 当前环境未安装 mysqldump（{}）", mysqldumpCommand);
+                }
+                result.put("success", false);
+                result.put("message", "当前服务器未安装 mysqldump（MySQL/MariaDB 客户端），无法执行备份。"
+                        + "请在容器镜像中安装 mariadb-client，或用 barezen.mysqldump-command 指向可用的客户端。");
+                return result;
+            }
+
+            // 确保备份目录存在且可写
+            File dir = new File(backupDir);
+            if (!dir.exists() && !dir.mkdirs()) {
+                result.put("success", false);
+                result.put("message", "备份目录创建失败: " + dir.getAbsolutePath() + "，请检查挂载卷与目录权限");
+                return result;
+            }
+            if (!dir.canWrite()) {
+                result.put("success", false);
+                result.put("message", "备份目录不可写: " + dir.getAbsolutePath() + "，请检查运行用户权限");
+                return result;
             }
 
             // 解析数据库名称
             String dbName = parseDbName(dbUrl);
             String timestamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss"));
             String filename = dbName + "_" + timestamp + ".sql";
-            String filePath = BACKUP_DIR + filename;
+            String filePath = backupDir + filename;
 
             // 创建临时 my.cnf 配置文件，避免密码通过命令行参数暴露
             tempCnfPath = createTempMyCnfFile(dbUser, dbPassword);
 
             // 拼接 mysqldump 命令
             List<String> command = new ArrayList<>();
-            command.add("mysqldump");
+            command.add(mysqldumpCommand);
             command.add("--defaults-extra-file=" + tempCnfPath.toAbsolutePath());
             command.add("-h" + parseDbHost(dbUrl));
             command.add("-P" + parseDbPort(dbUrl));
             command.add("--routines");
             command.add("--single-transaction");
-            command.add("--set-charset=utf8mb4");
+            // 必须用 --default-character-set：MySQL 客户端与 MariaDB 客户端都认，
+            // 而 --set-charset=utf8mb4 会被 MariaDB 客户端判为非法取值后忽略
+            command.add("--default-character-set=utf8mb4");
+            // MySQL 8 容器自带自签证书，客户端默认校验证书链会直接失败
+            // （TLS/SSL error: Certificate verification failure）。备份走容器内网或回环地址，
+            // 且 JDBC 侧同样未做证书校验，此处跳过证书校验以保持可备份。
+            command.add("--ssl-verify-server-cert=0");
             command.add(dbName);
 
             // 执行备份：stdout 写入备份文件，stderr 单独读取记录日志
@@ -204,7 +305,7 @@ public class DbBackupServiceImpl implements IDbBackupService {
     @Override
     public List<Map<String, Object>> listBackups() {
         List<Map<String, Object>> backups = new ArrayList<>();
-        File dir = new File(BACKUP_DIR);
+        File dir = new File(backupDir);
         if (!dir.exists()) {
             return backups;
         }
@@ -248,11 +349,11 @@ public class DbBackupServiceImpl implements IDbBackupService {
         if (!filename.endsWith(".sql")) {
             return null;
         }
-        File file = new File(BACKUP_DIR + filename);
+        File file = new File(backupDir + filename);
         try {
-            // 验证规范化后的路径仍在 BACKUP_DIR 范围内
+            // 验证规范化后的路径仍在 backupDir 范围内
             String canonical = file.getCanonicalPath();
-            String baseDir = new File(BACKUP_DIR).getCanonicalPath();
+            String baseDir = new File(backupDir).getCanonicalPath();
             if (!canonical.startsWith(baseDir + File.separator) && !canonical.equals(baseDir + filename)) {
                 log.warn("路径遍历检测失败: canonical={}, baseDir={}", canonical, baseDir);
                 return null;
@@ -286,7 +387,7 @@ public class DbBackupServiceImpl implements IDbBackupService {
      * 清理超过保留天数的备份文件
      */
     private void cleanOldBackups() {
-        File dir = new File(BACKUP_DIR);
+        File dir = new File(backupDir);
         if (!dir.exists()) return;
 
         long cutoff = System.currentTimeMillis() - RETENTION_DAYS * 24L * 3600 * 1000;
