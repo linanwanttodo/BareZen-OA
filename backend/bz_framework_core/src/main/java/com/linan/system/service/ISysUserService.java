@@ -73,4 +73,19 @@ public interface ISysUserService extends IService<SysUser> {
      * 分配用户部门（全量覆盖）
      */
     void assignDepts(Long userId, List<SysUserDept> deptList);
+
+    /**
+     * 删除用户（含最后一个管理员与自删保护，删除后吊销其全部令牌）
+     */
+    void deleteUserById(Long id);
+
+    /**
+     * 批量删除用户（任一触发保护规则则整体拒绝）
+     */
+    void deleteUsers(List<Long> ids);
+
+    /**
+     * 切换用户状态（0 正常 / 1 停用，含最后一个管理员与自停用保护，停用后吊销其全部令牌）
+     */
+    void changeUserStatus(Long id, String status);
 }

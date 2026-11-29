@@ -36,15 +36,25 @@ class SysUserServiceImplTest {
     @Mock
     private SysUserDeptMapper userDeptMapper;
 
+    @Mock
+    private com.linan.system.mapper.SysRoleMapper roleMapper;
+
+    @Mock
+    private com.linan.core.security.TokenRevocationService tokenRevocationService;
+
+    @Mock
+    private com.linan.core.spi.permission.PermissionGateway permissionGateway;
+
     private SysUserServiceImpl userService;
 
     private SysUser validUser;
 
     @BeforeEach
     void setUp() {
-        // 构造器注入（与生产代码一致）：传入 userRoleMapper / userDeptMapper，
+        // 构造器注入（与生产代码一致）：传入各 Mapper 与吊销/权限网关，
         // baseMapper（继承自 MyBatis-Plus ServiceImpl）仍需反射注入
-        userService = new SysUserServiceImpl(userRoleMapper, userDeptMapper);
+        userService = new SysUserServiceImpl(userRoleMapper, userDeptMapper, roleMapper,
+                tokenRevocationService, permissionGateway);
         ReflectionTestUtils.setField(userService, "baseMapper", userMapper);
 
         validUser = new SysUser();

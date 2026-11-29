@@ -19,6 +19,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -97,45 +98,35 @@ class SysUserControllerTest {
     @Test
     @DisplayName("delete 删除用户成功")
     void delete_success() {
-        when(userService.removeById(1L)).thenReturn(true);
+        doNothing().when(userService).deleteUserById(1L);
 
         Result<Void> result = controller.delete(1L);
 
         assertEquals(200, result.getCode());
-        verify(userService).removeById(1L);
-    }
-
-    @Test
-    @DisplayName("delete 删除用户失败")
-    void delete_failed() {
-        when(userService.removeById(1L)).thenReturn(false);
-
-        Result<Void> result = controller.delete(1L);
-
-        assertEquals(500, result.getCode());
+        verify(userService).deleteUserById(1L);
     }
 
     @Test
     @DisplayName("deleteBatch 批量删除用户")
     void deleteBatch_success() {
         List<Long> ids = List.of(1L, 2L);
-        when(userService.removeByIds(ids)).thenReturn(true);
+        doNothing().when(userService).deleteUsers(ids);
 
         Result<Void> result = controller.deleteBatch(ids);
 
         assertEquals(200, result.getCode());
-        verify(userService).removeByIds(ids);
+        verify(userService).deleteUsers(ids);
     }
 
     @Test
     @DisplayName("changeStatus 切换用户状态")
     void changeStatus_success() {
-        when(userService.updateById(any(SysUser.class))).thenReturn(true);
+        doNothing().when(userService).changeUserStatus(1L, "1");
 
         Result<Void> result = controller.changeStatus(1L, "1");
 
         assertEquals(200, result.getCode());
-        verify(userService).updateById(any(SysUser.class));
+        verify(userService).changeUserStatus(1L, "1");
     }
 
     @Test

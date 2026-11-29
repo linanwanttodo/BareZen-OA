@@ -130,8 +130,8 @@ public class SysUserController extends BaseController<SysUser, ISysUserService> 
     @RequirePermission("system:user:delete")
     @DeleteMapping("/{id}")
     public Result<Void> delete(@PathVariable Long id) {
-        boolean ok = userService.removeById(id);
-        return ok ? Result.success(null) : Result.error("删除失败");
+        userService.deleteUserById(id);
+        return Result.success(null);
     }
 
     /**
@@ -141,8 +141,8 @@ public class SysUserController extends BaseController<SysUser, ISysUserService> 
     @RequirePermission("system:user:delete")
     @DeleteMapping("/batch")
     public Result<Void> deleteBatch(@RequestBody List<Long> ids) {
-        boolean ok = userService.removeByIds(ids);
-        return ok ? Result.success(null) : Result.error("批量删除失败");
+        userService.deleteUsers(ids);
+        return Result.success(null);
     }
 
     /**
@@ -152,15 +152,8 @@ public class SysUserController extends BaseController<SysUser, ISysUserService> 
     @RequirePermission("system:user:edit")
     @PutMapping("/{id}/status/{status}")
     public Result<Void> changeStatus(@PathVariable Long id, @PathVariable String status) {
-        // 状态白名单：0=正常 1=停用，防止非法值直接写库
-        if (!"0".equals(status) && !"1".equals(status)) {
-            return Result.error("状态值不合法");
-        }
-        SysUser user = new SysUser();
-        user.setId(id);
-        user.setStatus(status);
-        boolean ok = userService.updateById(user);
-        return ok ? Result.success(null) : Result.error("状态切换失败");
+        userService.changeUserStatus(id, status);
+        return Result.success(null);
     }
 
     /**

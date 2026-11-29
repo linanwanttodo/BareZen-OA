@@ -68,13 +68,16 @@ class AuthServiceImplTest {
     private IpUtil ipUtil;
     @Mock
     private CaptchaService captchaService;
+    @Mock
+    private com.linan.core.security.TokenRevocationService tokenRevocationService;
 
     private AuthServiceImpl authService;
 
     @BeforeEach
     void setUp() throws Exception {
         authService = new AuthServiceImpl(userMapper, roleMapper, menuMapper, redisTemplate,
-                stringRedisTemplate, onlineUserService, jwtUtil, logininforMapper, ipUtil, captchaService);
+                stringRedisTemplate, onlineUserService, jwtUtil, logininforMapper, ipUtil, captchaService,
+                tokenRevocationService);
         // 开启注册开关，便于注册用例
         java.lang.reflect.Field f = AuthServiceImpl.class.getDeclaredField("registerEnabled");
         f.setAccessible(true);
@@ -285,10 +288,8 @@ class AuthServiceImplTest {
 
         authService.changePassword(7L, req, "Bearer t");
 
-        // 写入用户级失效时间点：早于该时刻签发的 Token 由 AuthInterceptor 一律拒绝
-        org.springframework.data.redis.core.ValueOperations<String, Object> valueOps =
-                redisTemplate.opsForValue();
-        verify(valueOps).set(eq("token:kick:7"), anyLong(), eq(24L),
-                eq(java.util.concurrent.TimeUnit.HOURS));
+        // 自助改密走统一吊销服务：写用户级失效时间点（早于该时刻签发的 Token 由 AuthInterceptor 一律拒绝）+ 黑名单当前 Token
+        verify(tokenRevocationService).kickAllTokensAfter(eq(7L), anyLong());
+        verify(tokenRevocationService).revokeCurrentToken("Bearer t");
     }
 }

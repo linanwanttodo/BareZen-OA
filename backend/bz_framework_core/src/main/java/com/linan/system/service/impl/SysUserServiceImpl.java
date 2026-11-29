@@ -4,9 +4,14 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.linan.core.common.exception.BusinessException;
 import com.linan.core.security.PasswordUtil;
+import com.linan.core.security.TokenRevocationService;
+import com.linan.core.security.interceptor.AuthInterceptor;
+import com.linan.core.spi.permission.PermissionGateway;
+import com.linan.system.entity.SysRole;
 import com.linan.system.entity.SysUser;
 import com.linan.system.entity.SysUserDept;
 import com.linan.system.entity.SysUserRole;
+import com.linan.system.mapper.SysRoleMapper;
 import com.linan.system.mapper.SysUserDeptMapper;
 import com.linan.system.mapper.SysUserMapper;
 import com.linan.system.mapper.SysUserRoleMapper;
@@ -34,6 +39,15 @@ public class SysUserServiceImpl extends ServiceImpl<SysUserMapper, SysUser> impl
     private final SysUserRoleMapper userRoleMapper;
 
     private final SysUserDeptMapper userDeptMapper;
+
+    private final SysRoleMapper roleMapper;
+
+    private final TokenRevocationService tokenRevocationService;
+
+    private final PermissionGateway permissionGateway;
+
+    /** 超管角色键（与 PermissionGatewayImpl 保持一致） */
+    private static final String ROLE_KEY_ADMIN = "admin";
 
     @Override
     public SysUser getUserByUserName(String userName) {
@@ -158,6 +172,10 @@ public class SysUserServiceImpl extends ServiceImpl<SysUserMapper, SysUser> impl
         if (!ok) {
             throw new BusinessException("更新用户失败");
         }
+        // 管理端改密后旧令牌立即失效，不能沿用至自然过期
+        if (user.getPassword() != null) {
+            tokenRevocationService.kickAllTokensAfter(user.getId(), System.currentTimeMillis());
+        }
     }
 
     @Override
@@ -191,6 +209,7 @@ public class SysUserServiceImpl extends ServiceImpl<SysUserMapper, SysUser> impl
         // 更新新密码
         user.setPassword(PasswordUtil.encode(newPassword));
         baseMapper.updateById(user);
+        tokenRevocationService.kickAllTokensAfter(userId, System.currentTimeMillis());
     }
 
     @Override
@@ -208,7 +227,11 @@ public class SysUserServiceImpl extends ServiceImpl<SysUserMapper, SysUser> impl
             return "用户不存在";
         }
         user.setPassword(PasswordUtil.encode(password));
-        return updateById(user) ? null : "重置失败";
+        boolean ok = updateById(user);
+        if (ok) {
+            tokenRevocationService.kickAllTokensAfter(id, System.currentTimeMillis());
+        }
+        return ok ? null : "重置失败";
     }
 
     @Override
@@ -237,6 +260,21 @@ public class SysUserServiceImpl extends ServiceImpl<SysUserMapper, SysUser> impl
             throw new BusinessException("用户ID不能为空");
         }
 
+        boolean targetIsAdmin = permissionGateway.isAdmin(userId);
+        boolean nextListHasAdmin = roleIds != null && roleMapper.selectBatchIds(roleIds).stream()
+                .anyMatch(r -> ROLE_KEY_ADMIN.equals(r.getRoleKey()));
+
+        // 全量覆盖语义：新列表不含 admin 即摘除该角色。操作者不能摘除自己的 admin，
+        // 否则一次误操作就把当前会话踢出管理能力
+        Long operatorId = AuthInterceptor.getCurrentUserId();
+        if (operatorId != null && operatorId.equals(userId) && targetIsAdmin && !nextListHasAdmin) {
+            throw new BusinessException("不能移除自己的管理员角色");
+        }
+        // 系统必须保留至少一个启用状态的管理员，否则无人可管
+        if (targetIsAdmin && !nextListHasAdmin && roleMapper.countActiveAdminUsers() <= 1) {
+            throw new BusinessException("系统必须保留至少一个启用状态的管理员");
+        }
+
         // 1. 删除原有角色关联
         userRoleMapper.deleteByUserId(userId);
 
@@ -254,6 +292,80 @@ public class SysUserServiceImpl extends ServiceImpl<SysUserMapper, SysUser> impl
             if (rows <= 0) {
                 throw new BusinessException("分配角色失败");
             }
+        }
+        // 注意：PermissionService 的权限集合缓存 60 秒，角色调整后旧权限最长还会生效 60 秒，属已知行为
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void deleteUserById(Long id) {
+        if (id == null) {
+            throw new BusinessException("用户ID不能为空");
+        }
+        Long operatorId = AuthInterceptor.getCurrentUserId();
+        if (operatorId != null && operatorId.equals(id)) {
+            throw new BusinessException("不能删除当前登录账号");
+        }
+        guardAdminLoss(id);
+        boolean ok = removeById(id);
+        if (!ok) {
+            throw new BusinessException("删除失败");
+        }
+        tokenRevocationService.kickAllTokensAfter(id, System.currentTimeMillis());
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void deleteUsers(List<Long> ids) {
+        if (ids == null || ids.isEmpty()) {
+            throw new BusinessException("请至少提供一条用户数据");
+        }
+        Long operatorId = AuthInterceptor.getCurrentUserId();
+        if (operatorId != null && ids.contains(operatorId)) {
+            throw new BusinessException("不能删除当前登录账号");
+        }
+        for (Long id : ids) {
+            guardAdminLoss(id);
+        }
+        boolean ok = removeByIds(ids);
+        if (!ok) {
+            throw new BusinessException("批量删除失败");
+        }
+        long now = System.currentTimeMillis();
+        ids.forEach(id -> tokenRevocationService.kickAllTokensAfter(id, now));
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void changeUserStatus(Long id, String status) {
+        if (id == null || (!"0".equals(status) && !"1".equals(status))) {
+            throw new BusinessException("状态值不合法");
+        }
+        Long operatorId = AuthInterceptor.getCurrentUserId();
+        if ("1".equals(status) && operatorId != null && operatorId.equals(id)) {
+            throw new BusinessException("不能停用当前登录账号");
+        }
+        if ("1".equals(status)) {
+            guardAdminLoss(id);
+        }
+        SysUser user = new SysUser();
+        user.setId(id);
+        user.setStatus(status);
+        boolean ok = updateById(user);
+        if (!ok) {
+            throw new BusinessException("状态切换失败");
+        }
+        if ("1".equals(status)) {
+            tokenRevocationService.kickAllTokensAfter(id, System.currentTimeMillis());
+        }
+    }
+
+    /**
+     * 保护规则：目标是管理员且系统只剩这一个启用状态的管理员时，拒绝删除/停用
+     */
+    private void guardAdminLoss(Long userId) {
+        if (permissionGateway.isAdmin(userId) && roleMapper.countActiveAdminUsers() <= 1) {
+            throw new BusinessException("系统必须保留至少一个启用状态的管理员，不能删除或停用该账号");
         }
     }
 

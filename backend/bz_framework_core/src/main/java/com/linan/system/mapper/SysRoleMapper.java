@@ -47,4 +47,13 @@ public interface SysRoleMapper extends BaseMapper<SysRole> {
             "<foreach collection='userIds' item='id' open='(' separator=',' close=')'>#{id}</foreach>" +
             "</script>")
     List<java.util.Map<String, Object>> selectRoleNamesByUserIds(@Param("userIds") List<Long> userIds);
+
+    /**
+     * 统计持有启用状态 admin 角色的启用用户数（最后一个管理员保护的依据）
+     */
+    @Select("SELECT COUNT(DISTINCT u.id) FROM sys_user u " +
+            "INNER JOIN sys_user_role ur ON u.id = ur.user_id " +
+            "INNER JOIN sys_role r ON ur.role_id = r.id AND r.role_key = 'admin' " +
+            "WHERE u.del_flag = 0 AND u.status = '0' AND r.del_flag = 0 AND r.status = '0'")
+    long countActiveAdminUsers();
 }

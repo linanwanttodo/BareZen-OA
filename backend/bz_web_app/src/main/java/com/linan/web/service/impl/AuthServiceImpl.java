@@ -2,6 +2,7 @@ package com.linan.web.service.impl;
 
 import com.linan.core.common.exception.BusinessException;
 import com.linan.core.security.JwtUtil;
+import com.linan.core.security.TokenRevocationService;
 import com.linan.core.security.PasswordUtil;
 import com.linan.core.security.util.AuthCookieUtil;
 import com.linan.core.common.util.IpUtil;
@@ -19,7 +20,6 @@ import com.linan.web.controller.dto.LoginRequest;
 import com.linan.web.controller.dto.LoginVO;
 import com.linan.web.service.CaptchaService;
 import com.linan.web.service.IAuthService;
-import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
@@ -65,6 +65,7 @@ public class AuthServiceImpl implements IAuthService {
     private final SysLogininforMapper logininforMapper;
     private final IpUtil ipUtil;
     private final CaptchaService captchaService;
+    private final TokenRevocationService tokenRevocationService;
 
     /** 是否开放注册，生产默认关闭 */
     @Value("${auth.register-enabled:false}")
@@ -341,25 +342,14 @@ public class AuthServiceImpl implements IAuthService {
         user.setPassword(PasswordUtil.encode(newPassword));
         userMapper.updateById(user);
 
-        blacklistCurrentToken(authHeader);
-        kickAllTokensAfter(userId, System.currentTimeMillis());
+        tokenRevocationService.revokeCurrentToken(authHeader);
+        tokenRevocationService.kickAllTokensAfter(userId, System.currentTimeMillis());
         clearAuthCookie();
-    }
-
-    /**
-     * 让该用户在 issuedAtMillis 之前签发的全部 Token 失效（改密场景）。
-     * TTL 取 Token 最长生命周期：更早签发的 Token 必然在此之前自然过期。
-     */
-    private void kickAllTokensAfter(Long userId, long issuedAtMillis) {
-        if (userId == null) {
-            return;
-        }
-        redisTemplate.opsForValue().set("token:kick:" + userId, issuedAtMillis, 24, TimeUnit.HOURS);
     }
 
     @Override
     public void logout(String authHeader) {
-        blacklistCurrentToken(authHeader);
+        tokenRevocationService.revokeCurrentToken(authHeader);
         clearAuthCookie();
     }
 
@@ -373,7 +363,7 @@ public class AuthServiceImpl implements IAuthService {
             throw new BusinessException("该账号已被停用");
         }
 
-        blacklistCurrentToken(authHeader);
+        tokenRevocationService.revokeCurrentToken(authHeader);
 
         String newToken = jwtUtil.createToken(user.getId(), user.getUserName());
         onlineUserService.recordLogin(user.getId(), user.getUserName(), user.getNickName(), newToken, getClientIp());
@@ -416,28 +406,6 @@ public class AuthServiceImpl implements IAuthService {
         }
     }
 
-    private void blacklistCurrentToken(String authHeader) {
-        String token = null;
-        if (StringUtils.hasText(authHeader) && authHeader.startsWith("Bearer ")) {
-            token = authHeader.substring(7);
-        } else {
-            ServletRequestAttributes attributes =
-                    (ServletRequestAttributes) RequestContextHolder.getRequestAttributes();
-            if (attributes != null && attributes.getRequest().getCookies() != null) {
-                for (Cookie cookie : attributes.getRequest().getCookies()) {
-                    if ("bz_token".equals(cookie.getName())) {
-                        token = cookie.getValue();
-                        break;
-                    }
-                }
-            }
-        }
-        if (StringUtils.hasText(token)) {
-            String digest = jwtUtil.getTokenDigest(token);
-            redisTemplate.opsForValue().set("blacklist:" + digest, "invalidated", 24, TimeUnit.HOURS);
-            onlineUserService.forceLogout(token);
-        }
-    }
 
     private void setAuthCookie(String token) {
         ServletRequestAttributes attributes =
