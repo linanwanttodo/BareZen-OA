@@ -4,6 +4,7 @@ import com.linan.core.common.api.Result;
 import com.linan.core.common.api.ResultCodeEnum;
 import com.linan.core.security.JwtUtil;
 import com.linan.core.security.PassAuth;
+import com.linan.core.security.TokenRevocationService;
 import com.linan.core.security.util.AuthCookieUtil;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.jsonwebtoken.Claims;
@@ -196,11 +197,10 @@ public class AuthInterceptor implements HandlerInterceptor {
             String username = claims.get("username", String.class);
 
             // 改密/管理员下线后，该用户此前签发的全部 Token 必须立即作废：
-            // 仅拉黑当前请求携带的那一个 Token，会让其他设备上的旧会话继续存活
+            // 仅拉黑当前请求携带的那一个 Token，会让其他设备上的旧会话继续存活。
+            // 判定逻辑与 WebSocket 握手共用 TokenRevocationService，避免两处漂移
             Object kickedFrom = redisTemplate.opsForValue().get("token:kick:" + userId);
-            Date issuedAt = claims.getIssuedAt();
-            if (kickedFrom != null && issuedAt != null
-                    && issuedAt.getTime() < Long.parseLong(kickedFrom.toString())) {
+            if (TokenRevocationService.kickedBy(kickedFrom, claims.getIssuedAt())) {
                 writeUnauthorizedResponse(response, "账号凭据已变更，请重新登录");
                 return false;
             }
@@ -230,6 +230,14 @@ public class AuthInterceptor implements HandlerInterceptor {
             request.setAttribute("username", username);
 
             return true; // 鉴权通过，放行
+
+        } catch (org.springframework.dao.DataAccessException e) {
+            // Redis 故障（连接失败/命令超时等，统一为 Spring DataAccessException）时黑名单/kick 查询不可用：
+            // 拒绝请求而非放行（fail-closed），宁可 503 也不放行已吊销令牌；
+            // 与凭据错误的 401 语义分开，便于网关/监控识别
+            log.error("Redis 不可用，黑名单查询失败，fail-closed 拒绝请求: {}", e.getMessage());
+            writeServiceUnavailableResponse(response);
+            return false;
 
         } catch (ExpiredJwtException e) {
             log.warn("Token已过期: {}", e.getMessage());
@@ -281,6 +289,25 @@ public class AuthInterceptor implements HandlerInterceptor {
      * @param response HTTP 响应对象
      * @param message  错误提示信息
      */
+    /**
+     * 向 Response 写入 503 服务不可用 JSON 响应（Redis 故障 fail-closed 场景专用）
+     */
+    private void writeServiceUnavailableResponse(HttpServletResponse response) {
+        try {
+            response.setContentType("application/json;charset=UTF-8");
+            response.setStatus(HttpServletResponse.SC_SERVICE_UNAVAILABLE);
+            Result<Void> result = new Result<>(
+                    503,
+                    "服务暂时不可用，请稍后重试",
+                    null
+            );
+            response.getWriter().write(objectMapper.writeValueAsString(result));
+            response.getWriter().flush();
+        } catch (Exception e) {
+            log.error("写入 503 响应失败: ", e);
+        }
+    }
+
     private void writeUnauthorizedResponse(HttpServletResponse response, String message) {
         try {
             // 设置响应内容类型为 JSON

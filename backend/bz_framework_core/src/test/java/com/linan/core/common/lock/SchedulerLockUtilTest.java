@@ -65,6 +65,18 @@ class SchedulerLockUtilTest {
 
             assertNull(token);
         }
+
+        @Test
+        @DisplayName("Redis 异常：返回 null（跳过本次执行）且不抛异常")
+        void redisDown_returnsNullSkipsRun() {
+            when(redisTemplate.opsForValue()).thenReturn(valueOperations);
+            when(valueOperations.setIfAbsent(anyString(), anyString(), any(Duration.class)))
+                    .thenThrow(new org.springframework.data.redis.RedisConnectionFailureException("down"));
+
+            String token = assertDoesNotThrow(() -> lockUtil.tryLock("scheduler:lock:test", 30));
+
+            assertNull(token);
+        }
     }
 
     @Nested

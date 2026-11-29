@@ -39,14 +39,24 @@ public class SchedulerLockUtil {
     /**
      * 尝试获取分布式锁。
      *
+     * <p>失败策略：Redis 不可用（连接异常等）时跳过本次执行并记 ERROR——
+     * 宁可不跑也不要多实例重复跑（重复发提醒/重复预警比漏一轮危害大）。
+     * 调用方按返回 null 跳过即可，无需自行捕获异常。</p>
+     *
      * @param key           锁键，如 scheduler:lock:approval_timeout
      * @param expireSeconds 锁过期时间（秒），作为异常兜底；实际持锁时间远短于此
-     * @return 锁令牌；获取失败（已被其他实例持有）返回 null
+     * @return 锁令牌；获取失败（已被其他实例持有或 Redis 异常）返回 null
      */
     public String tryLock(String key, long expireSeconds) {
         String token = UUID.randomUUID().toString();
-        Boolean acquired = redisTemplate.opsForValue()
-                .setIfAbsent(key, token, Duration.ofSeconds(expireSeconds));
+        Boolean acquired;
+        try {
+            acquired = redisTemplate.opsForValue()
+                    .setIfAbsent(key, token, Duration.ofSeconds(expireSeconds));
+        } catch (Exception e) {
+            log.error("调度器锁获取失败（Redis 异常），跳过本次执行: key={}, err={}", key, e.getMessage());
+            return null;
+        }
         if (Boolean.TRUE.equals(acquired)) {
             return token;
         }
