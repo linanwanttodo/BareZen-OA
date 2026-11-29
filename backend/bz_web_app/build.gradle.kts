@@ -52,6 +52,10 @@ dependencies {
 
     // Knife4j 接口文档
     implementation("com.github.xiaoymin:knife4j-openapi3-jakarta-spring-boot-starter:4.5.0")
+    // knife4j 4.5.0 传递的 springdoc 2.3.0 与 Spring Framework 6.2 不兼容：
+    // 访问 /v3/api-docs 报 NoSuchMethodError: ControllerAdviceBean.<init>(Object)，
+    // 故显式抬升 springdoc 到与 Spring Boot 3.5 配套的 2.9.x（仅开发环境使用）
+    implementation("org.springdoc:springdoc-openapi-starter-webmvc-ui:2.9.1")
 
     // 测试依赖（由根构建脚本统一管理版本）
     testImplementation("org.springframework.boot:spring-boot-starter-test")

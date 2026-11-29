@@ -1,6 +1,6 @@
 plugins {
     id("java")
-    id("org.springframework.boot") version "3.2.4" apply false
+    id("org.springframework.boot") version "3.5.16" apply false
     id("io.spring.dependency-management") version "1.1.7" apply false
 }
 
@@ -28,7 +28,7 @@ subprojects {
 
     dependencies {
         // 引入 Spring Boot BOM 统一管理版本
-        implementation(platform("org.springframework.boot:spring-boot-dependencies:3.2.4"))
+        implementation(platform("org.springframework.boot:spring-boot-dependencies:3.5.16"))
 
         // 公共依赖（所有子模块都需要）
         compileOnly("org.projectlombok:lombok:1.18.34")
@@ -40,8 +40,10 @@ subprojects {
         // Jsoup HTML 净化（XSS 防护）
         implementation("org.jsoup:jsoup:1.18.1")
 
-        // Swagger 注解（@Tag, @Operation 等）
-        implementation("io.swagger.core.v3:swagger-annotations:2.2.21")
+        // Swagger 注解（@Tag, @Operation 等）：必须用 jakarta 变体，
+        // 非 jakarta 的 swagger-annotations 与 springdoc 的 swagger-annotations-jakarta 同包名，
+        // 混入后类加载取到旧版会抛 NoSuchMethodError（如 Parameter.validationGroups）
+        implementation("io.swagger.core.v3:swagger-annotations-jakarta:2.2.55")
     }
 
     tasks.test {
