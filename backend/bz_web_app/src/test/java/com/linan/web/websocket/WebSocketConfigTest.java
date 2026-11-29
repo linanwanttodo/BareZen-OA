@@ -3,6 +3,7 @@ package com.linan.web.websocket;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.mock.env.MockEnvironment;
 
 import java.lang.reflect.Field;
 
@@ -19,21 +20,23 @@ import static org.mockito.Mockito.mock;
  */
 class WebSocketConfigTest {
 
+    private MockEnvironment environment;
     private WebSocketConfig config;
 
     @BeforeEach
     void setUp() {
+        environment = new MockEnvironment();
         config = new WebSocketConfig(
                 mock(NotificationWebSocketHandler.class),
-                mock(WebSocketAuthInterceptor.class));
-        setField("activeProfiles", "");
-        setField("allowedOrigins", "");
+                mock(WebSocketAuthInterceptor.class),
+                environment);
+        setAllowedOrigins("");
     }
 
     @Test
     @DisplayName("prod + 未配置 allowed-origins：启动校验失败")
     void prod_emptyOrigins_failsFast() {
-        setField("activeProfiles", "prod");
+        environment.setActiveProfiles("prod");
 
         IllegalStateException ex = assertThrows(IllegalStateException.class,
                 config::validateProdWsOrigins);
@@ -44,8 +47,8 @@ class WebSocketConfigTest {
     @Test
     @DisplayName("prod + 显式配置 allowed-origins：校验通过")
     void prod_explicitOrigins_ok() {
-        setField("activeProfiles", "prod");
-        setField("allowedOrigins", "https://admin.example.com,https://app.example.com");
+        environment.setActiveProfiles("prod");
+        setAllowedOrigins("https://admin.example.com,https://app.example.com");
 
         assertDoesNotThrow(config::validateProdWsOrigins);
     }
@@ -53,18 +56,18 @@ class WebSocketConfigTest {
     @Test
     @DisplayName("非 prod 环境：未配置不阻断启动（走 localhost 回落）")
     void dev_emptyOrigins_ok() {
-        setField("activeProfiles", "dev");
+        environment.setActiveProfiles("dev");
 
         assertDoesNotThrow(config::validateProdWsOrigins);
     }
 
-    private void setField(String name, String value) {
+    private void setAllowedOrigins(String value) {
         try {
-            Field f = WebSocketConfig.class.getDeclaredField(name);
+            Field f = WebSocketConfig.class.getDeclaredField("allowedOrigins");
             f.setAccessible(true);
             f.set(config, value);
         } catch (ReflectiveOperationException e) {
-            throw new IllegalStateException("反射设置字段失败: " + name, e);
+            throw new IllegalStateException("反射设置 allowedOrigins 失败", e);
         }
     }
 }

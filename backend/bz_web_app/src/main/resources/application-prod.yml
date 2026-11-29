@@ -77,11 +77,12 @@ auth:
   register-enabled: ${AUTH_REGISTER_ENABLED:false}
 
 cors:
-  allowed-origins: ${CORS_ALLOWED_ORIGINS}
+  # 留空由 WebMvcConfig#validateProdCors 抛错并给出可操作的提示（不要写死 ${CORS_ALLOWED_ORIGINS}）
+  allowed-origins: ${CORS_ALLOWED_ORIGINS:}
 
 # 生产必须显式配置 WebSocket 允许来源（否则启动 fail-fast，见 WebSocketConfig#validateProdWsOrigins）
 websocket:
-  allowed-origins: ${WEBSOCKET_ALLOWED_ORIGINS}
+  allowed-origins: ${WEBSOCKET_ALLOWED_ORIGINS:}
 
 # Actuator：生产默认仅暴露健康检查
 management:

@@ -99,13 +99,15 @@ spring:
 
   # ---- 配置文件选择 ----
   # 多环境配置通过 spring.profiles.active 切换
-  # 默认激活 dev 环境，生产环境启动时加 --spring.profiles.active=prod
+  # 未显式指定时按 prod 跑（default profile）：避免直接 java -jar 忘传参数时以 dev 启动
+  # （dev 会打印 SQL、开放接口文档、跳过密钥校验）。本地开发用 SPRING_PROFILES_ACTIVE=dev 覆盖。
+  # 用 default 而不是 active：测试用 @ActiveProfiles 指定 profile 时不会被这里的默认值串成 prod。
   # 配置文件：
   #   application.yml         —— 公共配置（所有环境共享）
   #   application-dev.yml     —— 开发环境（SQL 日志、DEBUG 级别）
   #   application-prod.yml    —— 生产环境（SQL 日志关闭、INFO 级别、连接池优化）
   profiles:
-    active: ${SPRING_PROFILES_ACTIVE:dev}
+    default: prod
 
 # ---- 自定义应用配置 ----
 barezen:

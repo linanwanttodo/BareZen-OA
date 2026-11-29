@@ -3,6 +3,8 @@ package com.linan.web.websocket;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.env.Environment;
+import org.springframework.core.env.Profiles;
 import org.springframework.util.StringUtils;
 import org.springframework.web.socket.config.annotation.EnableWebSocket;
 import org.springframework.web.socket.config.annotation.WebSocketConfigurer;
@@ -10,7 +12,6 @@ import org.springframework.web.socket.config.annotation.WebSocketHandlerRegistry
 import org.springframework.web.socket.server.standard.ServletServerContainerFactoryBean;
 
 import jakarta.annotation.PostConstruct;
-import java.util.Arrays;
 
 /**
  * WebSocket 配置
@@ -40,9 +41,8 @@ public class WebSocketConfig implements WebSocketConfigurer {
     @Value("${websocket.allowed-origins:}")
     private String allowedOrigins;
 
-    /** 启用的 Spring profile（逗号分隔，用于 prod 环境判定） */
-    @Value("${spring.profiles.active:}")
-    private String activeProfiles;
+    /** 启用环境：根据实际生效的 profile 判定 prod（含 default profile 回落） */
+    private final Environment environment;
 
     /**
      * 生产环境 WebSocket 白名单 fail-fast 校验（与 WebMvcConfig 的 CORS 校验模式一致）。
@@ -53,10 +53,10 @@ public class WebSocketConfig implements WebSocketConfigurer {
      */
     @PostConstruct
     public void validateProdWsOrigins() {
-        boolean prod = Arrays.stream(activeProfiles.split(","))
-                .map(String::trim)
-                .anyMatch("prod"::equalsIgnoreCase);
-        if (prod && !StringUtils.hasText(allowedOrigins)) {
+        if (!environment.acceptsProfiles(Profiles.of("prod"))) {
+            return;
+        }
+        if (!StringUtils.hasText(allowedOrigins)) {
             throw new IllegalStateException(
                     "生产环境必须显式配置 websocket.allowed-origins（WEBSOCKET_ALLOWED_ORIGINS），"
                             + "未配置时 WS 端点将回落到 localhost 白名单导致无法连接，应用启动失败。");
@@ -64,9 +64,11 @@ public class WebSocketConfig implements WebSocketConfigurer {
     }
 
     public WebSocketConfig(NotificationWebSocketHandler handler,
-                           WebSocketAuthInterceptor authInterceptor) {
+                           WebSocketAuthInterceptor authInterceptor,
+                           Environment environment) {
         this.handler = handler;
         this.authInterceptor = authInterceptor;
+        this.environment = environment;
     }
 
     @Override

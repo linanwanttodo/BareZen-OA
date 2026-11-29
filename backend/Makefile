@@ -9,8 +9,9 @@ env-down:
 	docker-compose down
 
 # 启动后端开发服务 (bz_web_app)
+# 默认 profile 为 prod，本地开发必须显式指定 dev
 dev-api:
-	./gradlew :bz_web_app:bootRun
+	SPRING_PROFILES_ACTIVE=dev ./gradlew :bz_web_app:bootRun
 
 # 清理构建产物
 clean:

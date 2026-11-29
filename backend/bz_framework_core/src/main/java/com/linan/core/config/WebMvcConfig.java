@@ -13,6 +13,8 @@ import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.Ordered;
+import org.springframework.core.env.Environment;
+import org.springframework.core.env.Profiles;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.lang.NonNull;
 import org.springframework.util.StringUtils;
@@ -53,17 +55,18 @@ public class WebMvcConfig implements WebMvcConfigurer {
     @Value("${jwt.expiration:86400000}")
     private long jwtExpiration;
 
-    /** 启用的 Spring profile（逗号分隔，用主动检测 prod 以决定是否 fail-fast） */
-    @Value("${spring.profiles.active:}")
-    private String activeProfiles;
+    /** 启用环境：根据实际生效的 profile 判定 prod（含 default profile 回落） */
+    private final Environment environment;
 
     /**
      * 通过构造函数注入 RedisTemplate、JwtUtil 和 JWT 过期时间
      */
     public WebMvcConfig(RedisTemplate<String, Object> redisTemplate, JwtUtil jwtUtil,
                         ApiKeyValidator apiKeyValidator,
+                        Environment environment,
                         @Value("${jwt.expiration:86400000}") long jwtExpiration) {
         this.redisTemplate = redisTemplate;
+        this.environment = environment;
         this.authInterceptor = new AuthInterceptor(redisTemplate, jwtUtil, jwtExpiration);
         this.openApiInterceptor = new OpenApiInterceptor(apiKeyValidator);
     }
@@ -162,14 +165,10 @@ public class WebMvcConfig implements WebMvcConfigurer {
      */
     @PostConstruct
     public void validateProdCors() {
-        boolean prod = false;
-        for (String p : activeProfiles.split(",")) {
-            if ("prod".equalsIgnoreCase(p.trim())) {
-                prod = true;
-                break;
-            }
+        if (!environment.acceptsProfiles(Profiles.of("prod"))) {
+            return;
         }
-        if (prod && !StringUtils.hasText(allowedOrigins)) {
+        if (!StringUtils.hasText(allowedOrigins)) {
             throw new IllegalStateException(
                     "生产环境必须显式配置 cors.allowed-origins（CORS_ALLOWED_ORIGINS），"
                     + "禁止使用开发环境的 localhost 通配放行跨域，应用启动失败。");

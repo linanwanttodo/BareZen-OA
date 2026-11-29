@@ -37,11 +37,11 @@ make env-up        # 启动 MySQL + Redis Docker 容器
 
 ### 2. 初始化数据库（Flyway 自动迁移）
 
-数据库结构由 **Flyway 自动迁移**管理，无需手动执行 SQL 脚本。首次启动后端时会自动创建 `barezen_oa` 库表并写入种子数据（V1-V53）：
+数据库结构由 **Flyway 自动迁移**管理，无需手动执行 SQL 脚本。首次启动后端时会自动创建 `barezen_oa` 库表并写入种子数据（V1-V58）：
 
 ```bash
 # 只需确保 MySQL 存在 barezen_oa 数据库（或由连接配置自动创建）
-mysql -uroot -p123456 -e "CREATE DATABASE IF NOT EXISTS barezen_oa CHARACTER SET utf8mb4;"
+mysql -uroot -p -e "CREATE DATABASE IF NOT EXISTS barezen_oa CHARACTER SET utf8mb4;"
 ```
 
 后续结构变更一律新增 `backend/bz_web_app/src/main/resources/db/migration/V{编号}__*.sql`，启动时按版本号顺序自动应用，历史脚本不可修改。
@@ -83,7 +83,7 @@ BareZen-OA/
 ├── backend/                  # 后端 Gradle 多模块
 │   ├── bz_framework_core/    # 核心底座 + RBAC + 业务域（hr/office/asset/kb/system）
 │   ├── bz_web_app/           # Web 启动模块
-│   │   └── src/main/resources/db/migration/  # Flyway 迁移脚本（V1-V53）
+│   │   └── src/main/resources/db/migration/  # Flyway 迁移脚本（V1-V58）
 │   ├── docker-compose.yml    # MySQL + Redis
 │   └── Dockerfile            # 后端容器化
 ├── frontend_admin/           # 管理后台（Vue 3 + TDesign）
@@ -110,10 +110,10 @@ BareZen-OA/
 | 员工通讯录 | 是 | — | 是 |
 | 考勤打卡（上下班/迟到早退统计） | 是 | 是 | 是 |
 | 请假/加班/出差申请 | 是 | 是 | 是 |
-| 用车申请 | 是 | 是 | 开发中 |
+| 用车申请 | 是 | 是 | 是 |
 | 多级审批引擎（模板配置 + 节点链） | 是 | 是 | 进度展示 |
 | 待办中心 | 是 | 是 | 是 |
-| 会议预订（行锁防冲突） | 是 | 是 | 开发中 |
+| 会议预订（行锁防冲突） | 是 | 是 | 是 |
 | 办公用品申领/库存预警 | 是 | 是 | 是 |
 | 资产台账 + 分类 + 借用归还 | 是 | 是 | — |
 | 知识库 + 分类 + 文档版本 | 是 | 是 | — |
@@ -134,18 +134,21 @@ BareZen-OA/
 
 | 变量 | 默认值 | 说明 |
 |:---|:---|:---|
-| `DB_PASSWORD` | 123456 | MySQL 密码 |
-| `JWT_SECRET` | 开发默认 | 生产用 `openssl rand -base64 32` |
+| `DB_PASSWORD` | 无（必填） | MySQL 密码，未设置时 compose 直接报错 |
+| `REDIS_PASSWORD` | 无（必填） | Redis 密码，未设置时 compose 直接报错 |
+| `SPRING_PROFILES_ACTIVE` | prod | 本地开发需显式设为 dev |
+| `JWT_SECRET` | 无（必填） | 生产用 `openssl rand -base64 32` |
 | `AUTH_REGISTER_ENABLED` | false | 开放注册开关 |
-| `CORS_ALLOWED_ORIGINS` | (空=放行所有) | 生产配置具体域名 |
+| `CORS_ALLOWED_ORIGINS` | 空（prod 启动失败） | 生产必须配置具体域名，如 `https://oa.example.com` |
 
 ## 安全注意事项
 
-1. **JWT 密钥**：生产环境务必通过 `JWT_SECRET` 环境变量设置随机密钥
-2. **数据库密码**：生产环境禁用默认密码
-3. **CORS**：生产环境设置 `CORS_ALLOWED_ORIGINS` 限定具体域名
+1. **JWT 密钥**：生产环境务必通过 `JWT_SECRET` 环境变量设置随机密钥，缺失或使用开发占位密钥时应用拒绝启动
+2. **数据库与 Redis 密码**：生产环境禁用默认密码，compose 已强制要求注入
+3. **CORS**：生产环境必须设置 `CORS_ALLOWED_ORIGINS`，为空时应用拒绝启动
 4. **注册**：生产建议关闭开放注册（默认关闭）
 5. **文件下载**：管理员私有文件需登录才能访问
+6. **端口暴露**：compose 已把 MySQL/Redis/应用端口绑定到 127.0.0.1，对外统一由 Nginx 反向代理
 
 ## 许可
 
