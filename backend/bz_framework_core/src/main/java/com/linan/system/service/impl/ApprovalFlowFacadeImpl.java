@@ -43,7 +43,12 @@ public class ApprovalFlowFacadeImpl implements ApprovalFlowFacade {
     @org.springframework.transaction.annotation.Transactional(rollbackFor = Exception.class)
     public void submit(String bizType, Long bizId, Long assigneeId, String assigneeName,
                        Long operatorId, String operatorName) {
-        flowEngine.start(bizType, bizId, assigneeId, assigneeName);
+        boolean started = flowEngine.start(bizType, bizId, assigneeId, assigneeName);
+        if (!started) {
+            // 业务单已落库但无审批节点时，单据会永久停在待审批且无人可处理。
+            // 直接抛出并回滚，让提交失败得可见。
+            throw new BusinessException("该业务未配置审批模板，请联系管理员配置后再提交");
+        }
         flowLogService.record(bizType, bizId, "提交申请",
                 ApprovalStatus.PENDING.getValue(), operatorId, operatorName, null);
     }

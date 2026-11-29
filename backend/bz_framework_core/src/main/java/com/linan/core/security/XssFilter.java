@@ -31,6 +31,11 @@ import java.util.Set;
  * <p>白名单策略：{@link Safelist#basic()} 允许基础的格式化标签（b, i, u, a, br, p 等），
  * 剥离 script, style, iframe, onclick 等危险标签和属性。</p>
  *
+ * <p>只对「含 HTML 标签的值」做净化，纯文本原样透传。
+ * 全局无差别净化会把普通文本中的 {@code &}、{@code <}、{@code >} 转义成 HTML 实体
+ * （如搜索词 {@code a=1&b=2} 变成 {@code a=1&amp;b=2}），导致入库数据被静默改写；
+ * 输出侧的 XSS 防护由前端 DOMPurify 与 JSON 转义共同承担，此处只做纵深防御。</p>
+ *
  * <p>工作流程：</p>
  * <ol>
  *   <li>包装 HttpServletRequest，拦截 getParameter、getParameterValues、getHeader 方法</li>
@@ -121,6 +126,13 @@ public class XssFilter implements Filter {
                 "token", "accesstoken", "refreshtoken", "secret", "secretkey",
                 "apikey", "accesskey"
         );
+
+        /**
+         * 判定值中是否包含 HTML 标签（如 {@code <b>}、{@code </div>}、{@code <!--}）。
+         * 仅用于判断是否需要净化：{@code 5<6}、{@code a & b} 这类纯文本不会命中。
+         */
+        private static final java.util.regex.Pattern HTML_TAG_PATTERN =
+                java.util.regex.Pattern.compile("<\\s*/?\\s*[a-zA-Z!][^>]*>");
 
         private byte[] bodyBytes; // 缓存的请求体
 
@@ -326,13 +338,18 @@ public class XssFilter implements Filter {
         }
 
         /**
-         * 使用 Jsoup 清理单个字符串值中的 HTML
+         * 使用 Jsoup 清理单个字符串值中的 HTML。
+         *
+         * <p>不含标签的值直接返回原值：Jsoup 对纯文本也会把 {@code &}、{@code <}、{@code >}
+         * 转义为实体，无差别调用会破坏搜索词、公告正文、URL 参数等合法内容。</p>
          */
         private String cleanString(String value) {
             if (value == null || value.isEmpty()) {
                 return value;
             }
-            // 使用 Jsoup 清除 HTML 标签，保留纯文本
+            if (!HTML_TAG_PATTERN.matcher(value).find()) {
+                return value;
+            }
             return Jsoup.clean(value, SAFELIST);
         }
     }

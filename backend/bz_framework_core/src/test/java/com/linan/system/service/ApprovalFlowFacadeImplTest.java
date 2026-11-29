@@ -101,12 +101,25 @@ class ApprovalFlowFacadeImplTest {
     @DisplayName("submit：启动引擎首节点 + 记录提交申请日志（待审批状态）")
     void submit_startsEngineAndLogs() {
         facade = newFacade();
+        when(flowEngine.start(BIZ_TYPE, BIZ_ID, 50L, "李指定")).thenReturn(true);
 
         facade.submit(BIZ_TYPE, BIZ_ID, 50L, "李指定", OPERATOR_ID, OPERATOR_NAME);
 
         verify(flowEngine).start(BIZ_TYPE, BIZ_ID, 50L, "李指定");
         verify(flowLogService).record(BIZ_TYPE, BIZ_ID, "提交申请",
                 ApprovalStatus.PENDING.getValue(), OPERATOR_ID, OPERATOR_NAME, null);
+    }
+
+    @Test
+    @DisplayName("submit：审批模板缺失时抛业务异常，不写入任何日志")
+    void submit_noTemplate_throws() {
+        facade = newFacade();
+        when(flowEngine.start(BIZ_TYPE, BIZ_ID, 50L, "李指定")).thenReturn(false);
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> facade.submit(BIZ_TYPE, BIZ_ID, 50L, "李指定", OPERATOR_ID, OPERATOR_NAME));
+        assertTrue(ex.getMessage().contains("审批模板"), "应提示模板未配置，实际: " + ex.getMessage());
+        verify(flowLogService, never()).record(any(), any(), any(), any(), any(), any(), any());
     }
 
     // ==================== revoke ====================
