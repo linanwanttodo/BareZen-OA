@@ -24,6 +24,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -71,7 +72,6 @@ class SysFileServiceImplTest {
         when(storage.getType()).thenReturn("local");
         MockMultipartFile file = new MockMultipartFile("file", "报告.pdf", "application/pdf", "pdf-content".getBytes());
         when(baseMapper.insert(any(SysFile.class))).thenReturn(1);
-        when(baseMapper.updateById(any(SysFile.class))).thenReturn(1);
 
         SysFile result = fileService.uploadFile(file, null, "admin");
 
@@ -80,6 +80,38 @@ class SysFileServiceImplTest {
         assertTrue(result.getFilePath().matches("\\d{4}/\\d{2}/\\d{2}/[0-9a-f]{32}\\.pdf"),
                 "相对路径应为 yyyy/MM/dd/uuid.pdf 格式，实际: " + result.getFilePath());
         verify(storage).store(any(), eq(11L), eq(result.getFilePath()));
+    }
+
+    @Test
+    @DisplayName("上传：单次写库——主键与访问 URL 在插入前已齐备，不再回写")
+    void uploadFile_singleWrite_precomputedIdAndUrl() throws IOException {
+        when(storage.getType()).thenReturn("local");
+        MockMultipartFile file = new MockMultipartFile("file", "报告.pdf", "application/pdf", "pdf-content".getBytes());
+        when(baseMapper.insert(any(SysFile.class))).thenReturn(1);
+
+        fileService.uploadFile(file, null, "admin");
+
+        org.mockito.ArgumentCaptor<SysFile> captor = org.mockito.ArgumentCaptor.forClass(SysFile.class);
+        verify(baseMapper).insert(captor.capture());
+        SysFile saved = captor.getValue();
+        assertNotNull(saved.getId(), "主键应在插入前预生成");
+        assertNotNull(saved.getFileUrl(), "访问 URL 应在插入前构造完成");
+        assertEquals("/api/system/v1/files/download/" + saved.getId(), saved.getFileUrl());
+        verify(baseMapper, never()).updateById(any(SysFile.class));
+    }
+
+    @Test
+    @DisplayName("上传：落库失败时补偿删除物理文件")
+    void uploadFile_saveFailed_compensatesPhysicalDelete() throws IOException {
+        when(storage.getType()).thenReturn("local");
+        MockMultipartFile file = new MockMultipartFile("file", "报告.pdf", "application/pdf", "pdf-content".getBytes());
+        when(baseMapper.insert(any(SysFile.class))).thenThrow(new RuntimeException("db down"));
+
+        assertThrows(RuntimeException.class, () -> fileService.uploadFile(file, null, "admin"));
+
+        org.mockito.ArgumentCaptor<SysFile> captor = org.mockito.ArgumentCaptor.forClass(SysFile.class);
+        verify(baseMapper).insert(captor.capture());
+        verify(storage).delete(captor.getValue().getFilePath());
     }
 
     @Test

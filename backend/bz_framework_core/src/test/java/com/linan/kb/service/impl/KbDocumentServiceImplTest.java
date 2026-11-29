@@ -38,19 +38,21 @@ class KbDocumentServiceImplTest {
     @Mock
     private IKbDocumentVersionService versionService;
     @Mock
+    private com.linan.kb.mapper.KbDocumentVersionMapper versionMapper;
+    @Mock
     private PermissionService permissionService;
 
     private KbDocumentServiceImpl service;
 
     @BeforeEach
     void setUp() throws Exception {
-        service = new KbDocumentServiceImpl(versionService, permissionService);
+        service = new KbDocumentServiceImpl(versionService, versionMapper, permissionService);
         Field baseMapper = KbDocumentServiceImpl.class.getSuperclass().getDeclaredField("baseMapper");
         baseMapper.setAccessible(true);
         baseMapper.set(service, mapper);
 
         setCurrentUser(7L);
-        lenient().when(versionService.list(any(Wrapper.class))).thenReturn(java.util.List.of());
+        lenient().when(versionMapper.selectMaxVersionNoForUpdate(any())).thenReturn(null);
     }
 
     @AfterEach
@@ -95,6 +97,59 @@ class KbDocumentServiceImplTest {
 
         assertThrows(BusinessException.class, () -> service.updateDocument(doc));
         verify(mapper, never()).updateById(any(KbDocument.class));
+    }
+
+    @Test
+    @DisplayName("updateDocument：非作者且无删除权限时拒绝编辑他人文档")
+    void updateDocument_notOwner_throws() {
+        KbDocument old = new KbDocument();
+        old.setId(9L);
+        old.setAuthorId(99L);
+        when(mapper.selectById(9L)).thenReturn(old);
+        when(permissionService.hasPermission(7L, "kb:document:delete")).thenReturn(false);
+
+        KbDocument doc = new KbDocument();
+        doc.setId(9L);
+
+        BusinessException ex = assertThrows(BusinessException.class, () -> service.updateDocument(doc));
+        assertEquals("无权限编辑该文档", ex.getMessage());
+        verify(mapper, never()).updateById(any(KbDocument.class));
+    }
+
+    @Test
+    @DisplayName("updateDocument：作者本人可编辑并写快照")
+    void updateDocument_owner_ok() {
+        KbDocument old = new KbDocument();
+        old.setId(9L);
+        old.setAuthorId(7L);
+        old.setTitle("旧标题");
+        when(mapper.selectById(9L)).thenReturn(old);
+        when(mapper.updateById(any(KbDocument.class))).thenReturn(1);
+
+        KbDocument doc = new KbDocument();
+        doc.setId(9L);
+        doc.setTitle("新标题");
+
+        org.junit.jupiter.api.Assertions.assertTrue(service.updateDocument(doc));
+        verify(versionService).save(any(KbDocumentVersion.class));
+    }
+
+    @Test
+    @DisplayName("updateDocument：持删除权限的管理员可编辑他人文档")
+    void updateDocument_admin_ok() {
+        KbDocument old = new KbDocument();
+        old.setId(9L);
+        old.setAuthorId(99L);
+        old.setTitle("旧标题");
+        when(mapper.selectById(9L)).thenReturn(old);
+        when(permissionService.hasPermission(7L, "kb:document:delete")).thenReturn(true);
+        when(mapper.updateById(any(KbDocument.class))).thenReturn(1);
+
+        KbDocument doc = new KbDocument();
+        doc.setId(9L);
+        doc.setTitle("新标题");
+
+        org.junit.jupiter.api.Assertions.assertTrue(service.updateDocument(doc));
     }
 
     @Test

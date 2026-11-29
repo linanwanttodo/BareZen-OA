@@ -13,6 +13,7 @@ import com.linan.core.security.RequirePermission;
 import com.linan.core.security.interceptor.AuthInterceptor;
 import com.linan.hr.entity.AttTravelRequest;
 import com.linan.hr.service.IAttTravelRequestService;
+import com.linan.system.service.impl.ApprovalRequestDeleteService;
 import com.linan.system.service.ApprovalFlowFacade;
 import com.linan.system.service.ApprovalNotifyTexts;
 import jakarta.validation.Valid;
@@ -43,6 +44,8 @@ public class AttTravelRequestController {
     private static final DateTimeFormatter FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
     private final IAttTravelRequestService travelService;
+
+    private final ApprovalRequestDeleteService approvalRequestDeleteService;
 
     /** 审批流程编排门面（V36+：统一事务/引擎/日志/通知） */
     private final ApprovalFlowFacade flowFacade;
@@ -269,7 +272,7 @@ public class AttTravelRequestController {
         if (!ApprovalStatus.PENDING.matches(request.getStatus())) {
             return Result.error("仅待审批状态的单据可删除");
         }
-        boolean ok = travelService.removeById(id);
+        boolean ok = approvalRequestDeleteService.deletePendingRequest(travelService, "travel", id);
         return ok ? Result.success(null) : Result.error("删除失败");
     }
 }

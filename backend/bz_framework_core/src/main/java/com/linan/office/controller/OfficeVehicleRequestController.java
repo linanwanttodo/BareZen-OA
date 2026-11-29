@@ -12,6 +12,7 @@ import com.linan.core.security.RequirePermission;
 import com.linan.core.security.interceptor.AuthInterceptor;
 import com.linan.office.entity.OfficeVehicleRequest;
 import com.linan.office.service.IOfficeVehicleRequestService;
+import com.linan.system.service.impl.ApprovalRequestDeleteService;
 import com.linan.system.service.ApprovalFlowFacade;
 import com.linan.system.service.ApprovalNotifyTexts;
 import jakarta.validation.Valid;
@@ -45,6 +46,8 @@ public class OfficeVehicleRequestController {
 
     /** 审批流程编排门面（V36+：统一事务/引擎/日志/通知） */
     private final ApprovalFlowFacade flowFacade;
+
+    private final ApprovalRequestDeleteService approvalRequestDeleteService;
 
     /**
      * 分页查询用车申请
@@ -263,7 +266,7 @@ public class OfficeVehicleRequestController {
         if (!ApprovalStatus.PENDING.matches(request.getStatus())) {
             return Result.error("仅待审批状态的单据可删除");
         }
-        boolean ok = vehicleService.removeById(id);
+        boolean ok = approvalRequestDeleteService.deletePendingRequest(vehicleService, "vehicle", id);
         return ok ? Result.success(null) : Result.error("删除失败");
     }
 }

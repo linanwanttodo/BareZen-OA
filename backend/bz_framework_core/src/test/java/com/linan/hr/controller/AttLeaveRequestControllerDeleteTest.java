@@ -39,6 +39,9 @@ class AttLeaveRequestControllerDeleteTest {
     @Mock
     private com.linan.system.service.IApprovalFlowLogService flowLogService;
 
+    @Mock
+    private com.linan.system.service.impl.ApprovalRequestDeleteService approvalRequestDeleteService;
+
     @InjectMocks
     private AttLeaveRequestController controller;
 
@@ -68,12 +71,12 @@ class AttLeaveRequestControllerDeleteTest {
         leave.setId(2L);
         leave.setStatus("0");
         when(leaveService.getById(2L)).thenReturn(leave);
-        when(leaveService.removeById(2L)).thenReturn(true);
+        when(approvalRequestDeleteService.deletePendingRequest(leaveService, "leave", 2L)).thenReturn(true);
 
         Result<Void> result = controller.delete(2L);
 
         assertEquals(200, result.getCode());
-        verify(leaveService).removeById(2L);
+        verify(approvalRequestDeleteService).deletePendingRequest(leaveService, "leave", 2L);
     }
 
     @Test

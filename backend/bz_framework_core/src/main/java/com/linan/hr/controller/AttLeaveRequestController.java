@@ -13,6 +13,7 @@ import com.linan.core.security.RequirePermission;
 import com.linan.core.security.interceptor.AuthInterceptor;
 import com.linan.hr.entity.AttLeaveRequest;
 import com.linan.hr.service.IAttLeaveRequestService;
+import com.linan.system.service.impl.ApprovalRequestDeleteService;
 import com.linan.system.service.ApprovalFlowFacade;
 import com.linan.system.service.ApprovalNotifyTexts;
 import io.swagger.v3.oas.annotations.Operation;
@@ -45,6 +46,8 @@ public class AttLeaveRequestController {
     private static final DateTimeFormatter FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
     private final IAttLeaveRequestService leaveService;
+
+    private final ApprovalRequestDeleteService approvalRequestDeleteService;
 
     /** 审批流程编排门面（V36+：统一事务/引擎/日志/通知） */
     private final ApprovalFlowFacade flowFacade;
@@ -304,7 +307,7 @@ public class AttLeaveRequestController {
         if (!"0".equals(leave.getStatus())) {
             return Result.error("仅待审批状态的单据可删除");
         }
-        boolean ok = leaveService.removeById(id);
+        boolean ok = approvalRequestDeleteService.deletePendingRequest(leaveService, "leave", id);
         return ok ? Result.success(null) : Result.error("删除失败");
     }
 }

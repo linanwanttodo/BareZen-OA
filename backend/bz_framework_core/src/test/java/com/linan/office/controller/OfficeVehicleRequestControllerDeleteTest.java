@@ -35,6 +35,9 @@ class OfficeVehicleRequestControllerDeleteTest {
     @Mock
     private com.linan.system.service.IApprovalFlowLogService flowLogService;
 
+    @Mock
+    private com.linan.system.service.impl.ApprovalRequestDeleteService approvalRequestDeleteService;
+
     @InjectMocks
     private OfficeVehicleRequestController controller;
 
@@ -60,12 +63,12 @@ class OfficeVehicleRequestControllerDeleteTest {
         request.setId(2L);
         request.setStatus("0");
         when(vehicleService.getById(2L)).thenReturn(request);
-        when(vehicleService.removeById(2L)).thenReturn(true);
+        when(approvalRequestDeleteService.deletePendingRequest(vehicleService, "vehicle", 2L)).thenReturn(true);
 
         Result<Void> result = controller.delete(2L);
 
         assertEquals(200, result.getCode());
-        verify(vehicleService).removeById(2L);
+        verify(approvalRequestDeleteService).deletePendingRequest(vehicleService, "vehicle", 2L);
     }
 
     @Test

@@ -1,6 +1,5 @@
 package com.linan.kb.service.impl;
 
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.linan.core.common.exception.BusinessException;
 import com.linan.core.security.PermissionService;
@@ -8,6 +7,7 @@ import com.linan.core.security.interceptor.AuthInterceptor;
 import com.linan.kb.entity.KbDocument;
 import com.linan.kb.entity.KbDocumentVersion;
 import com.linan.kb.mapper.KbDocumentMapper;
+import com.linan.kb.mapper.KbDocumentVersionMapper;
 import com.linan.kb.service.IKbDocumentService;
 import com.linan.kb.service.IKbDocumentVersionService;
 import lombok.RequiredArgsConstructor;
@@ -28,6 +28,7 @@ public class KbDocumentServiceImpl extends ServiceImpl<KbDocumentMapper, KbDocum
         implements IKbDocumentService {
 
     private final IKbDocumentVersionService versionService;
+    private final KbDocumentVersionMapper versionMapper;
     private final PermissionService permissionService;
 
     /** 文档状态：草稿（新建文档的默认状态，1=已发布） */
@@ -62,8 +63,15 @@ public class KbDocumentServiceImpl extends ServiceImpl<KbDocumentMapper, KbDocum
         if (old == null) {
             throw new BusinessException("文档不存在");
         }
-        // 更新前快照：写入旧内容副本（operator 为当前用户）
+        // 归属校验：仅作者或持删除权限（管理口径，与 deleteDocument 一致）的用户可改他人文档，
+        // 防止任何持 kb:document:edit 的人改别人的文档
         Long userId = AuthInterceptor.getCurrentUserId();
+        boolean isOwner = userId != null && userId.equals(old.getAuthorId());
+        boolean isAdmin = userId != null && permissionService.hasPermission(userId, "kb:document:delete");
+        if (!isOwner && !isAdmin) {
+            throw new BusinessException("无权限编辑该文档");
+        }
+        // 更新前快照：写入旧内容副本（operator 为当前用户）
         writeVersion(old, userId);
         return updateById(doc);
     }
@@ -99,8 +107,14 @@ public class KbDocumentServiceImpl extends ServiceImpl<KbDocumentMapper, KbDocum
 
     /**
      * 写版本快照：version_no = 现有最大 + 1（首版为 1）
+     *
+     * <p>两把锁缺一不可：文档行 FOR UPDATE 串行化同一文档的并发保存；
+     * MAX 用 FOR UPDATE 锁定读穿透可重复读快照——若用普通 SELECT，
+     * 后到的事务在等锁期间已建立快照，仍会读到旧 max 而重复取号撞
+     * uk_doc_version。相比捕获唯一键冲突重试，行锁方案无异常路径且版本号严格连续。</p>
      */
     private void writeVersion(KbDocument doc, Long operatorId) {
+        baseMapper.selectByIdForUpdate(doc.getId());
         KbDocumentVersion version = new KbDocumentVersion();
         version.setDocId(doc.getId());
         version.setTitle(doc.getTitle());
@@ -112,12 +126,9 @@ public class KbDocumentServiceImpl extends ServiceImpl<KbDocumentMapper, KbDocum
         versionService.save(version);
     }
 
-    /** 文档当前最大版本号 + 1（无历史时从 1 开始） */
+    /** 文档当前最大版本号 + 1（锁定读，无历史时从 1 开始） */
     private int nextVersionNo(Long docId) {
-        List<KbDocumentVersion> versions = versionService.list(new LambdaQueryWrapper<KbDocumentVersion>()
-                .eq(KbDocumentVersion::getDocId, docId)
-                .orderByDesc(KbDocumentVersion::getVersionNo)
-                .last("LIMIT 1"));
-        return versions.isEmpty() ? 1 : versions.get(0).getVersionNo() + 1;
+        Integer max = versionMapper.selectMaxVersionNoForUpdate(docId);
+        return max == null ? 1 : max + 1;
     }
 }

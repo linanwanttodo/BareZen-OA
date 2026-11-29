@@ -12,6 +12,7 @@ import com.linan.office.entity.OfficeSupply;
 import com.linan.office.entity.OfficeSupplyRequest;
 import com.linan.office.service.IOfficeSupplyRequestService;
 import com.linan.office.service.IOfficeSupplyService;
+import com.linan.system.service.impl.ApprovalRequestDeleteService;
 import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.*;
 
@@ -35,10 +36,14 @@ public class OfficeSupplyController {
 
     private final IOfficeSupplyRequestService requestService;
 
+    private final ApprovalRequestDeleteService approvalRequestDeleteService;
+
     public OfficeSupplyController(IOfficeSupplyService supplyService,
-                                  IOfficeSupplyRequestService requestService) {
+                                  IOfficeSupplyRequestService requestService,
+                                  ApprovalRequestDeleteService approvalRequestDeleteService) {
         this.supplyService = supplyService;
         this.requestService = requestService;
+        this.approvalRequestDeleteService = approvalRequestDeleteService;
     }
 
     // ============ 用品管理 ============

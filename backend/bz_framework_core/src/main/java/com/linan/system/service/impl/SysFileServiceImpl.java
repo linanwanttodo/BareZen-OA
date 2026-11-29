@@ -128,6 +128,9 @@ public class SysFileServiceImpl extends ServiceImpl<SysFileMapper, SysFile> impl
             }
 
             SysFile sysFile = new SysFile();
+            // 预生成主键：file_url 含主键，可先算好最终 URL 一次插入落库，
+            // 消灭「先插记录再回写 URL」的两次写库（回写失败会留下无 URL 的悬空记录）
+            sysFile.setId(com.baomidou.mybatisplus.core.toolkit.IdWorker.getId());
             sysFile.setFileName(fileName);
             sysFile.setOriginalName(originalName != null ? originalName : "unknown");
             sysFile.setFilePath(relativePath);
@@ -145,11 +148,18 @@ public class SysFileServiceImpl extends ServiceImpl<SysFileMapper, SysFile> impl
                 sysFile.setCreateBy(uploaderId);
                 sysFile.setUpdateBy(uploaderId);
             }
-            this.save(sysFile);
-
-            // save 后获取 ID，构造访问 URL
             sysFile.setFileUrl("/api/system/v1/files/download/" + sysFile.getId());
-            this.updateById(sysFile);
+            try {
+                this.save(sysFile);
+            } catch (RuntimeException e) {
+                // 落库失败回滚后，物理文件已成孤儿，补偿删除（失败仅告警，交由巡检兜底）
+                try {
+                    storage.delete(relativePath);
+                } catch (Exception cleanupError) {
+                    log.warn("上传落库失败且物理文件补偿删除失败: {}", relativePath);
+                }
+                throw e;
+            }
 
             return sysFile;
         } finally {
