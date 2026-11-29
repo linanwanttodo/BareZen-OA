@@ -100,8 +100,8 @@ class SysApiKeyControllerTest {
     void create_returnsPlainOnce() {
         ISysApiKeyService.SysApiKeyCreated created =
                 new ISysApiKeyService.SysApiKeyCreated(9L, "bz_secretplain", "对接系统",
-                        "open:approval:read", "0", null);
-        when(apiKeyService.createApiKey("对接系统", null, null)).thenReturn(created);
+                        "open:approval:read", null, "0", null);
+        when(apiKeyService.createApiKey("对接系统", null, null, null)).thenReturn(created);
 
         controller = newController();
         Result<?> result = controller.create(Map.of("keyName", "对接系统"));

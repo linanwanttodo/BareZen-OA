@@ -62,17 +62,18 @@ public class SysApiKeyServiceImpl extends ServiceImpl<SysApiKeyMapper, SysApiKey
     }
 
     @Override
-    public SysApiKeyCreated createApiKey(String keyName, String scopes, LocalDateTime expireTime) {
+    public SysApiKeyCreated createApiKey(String keyName, String scopes, Long userId, LocalDateTime expireTime) {
         // 明文 Key：固定前缀 + 32 位随机十六进制（足够熵，无连字符便于复制）
         String plain = "bz_" + UUID.randomUUID().toString().replace("-", "");
         SysApiKey key = new SysApiKey();
         key.setKeyName(keyName);
         key.setApiKeyHash(sha256(plain));
         key.setScopes(scopes);
+        key.setUserId(userId);
         key.setStatus("0");
         key.setExpireTime(expireTime);
         save(key);
-        return new SysApiKeyCreated(key.getId(), plain, keyName, scopes, "0", expireTime);
+        return new SysApiKeyCreated(key.getId(), plain, keyName, scopes, userId, "0", expireTime);
     }
 
     /**

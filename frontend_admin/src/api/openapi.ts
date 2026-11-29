@@ -7,6 +7,7 @@ export interface ApiKeyItem {
   keyName: string
   maskedKey: string
   scopes: string
+  userId?: string
   status: string
   expireTime: string
   createTime: string
@@ -18,6 +19,7 @@ export interface ApiKeyCreated {
   apiKey: string
   keyName: string
   scopes: string
+  userId?: string
   status: string
   expireTime: string
 }
@@ -51,12 +53,12 @@ export function getApiKeyPageApi(params: ApiKeyListParams) {
 }
 
 /** 创建 API Key（明文仅本次响应返回） */
-export function createApiKeyApi(data: { keyName: string; scopes?: string; expireTime?: string }) {
+export function createApiKeyApi(data: { keyName: string; scopes?: string; userId?: string; expireTime?: string }) {
   return request.post<ApiKeyCreated>('/system/v1/api-keys', data)
 }
 
 /** 编辑 API Key（更新名称、范围、过期时间；expireTime 传空表示永不过期） */
-export function updateApiKeyApi(id: string, data: { keyName: string; scopes?: string; expireTime?: string }) {
+export function updateApiKeyApi(id: string, data: { keyName: string; scopes?: string; userId?: string; expireTime?: string }) {
   return request.put<void>(`/system/v1/api-keys/${id}`, data)
 }
 

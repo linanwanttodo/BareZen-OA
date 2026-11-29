@@ -1,6 +1,7 @@
 package com.linan.web.websocket;
 
 import com.linan.core.security.JwtUtil;
+import com.linan.core.security.TokenRevocationService;
 import io.jsonwebtoken.Claims;
 import jakarta.servlet.http.Cookie;
 import lombok.extern.slf4j.Slf4j;
@@ -42,12 +43,15 @@ public class WebSocketAuthInterceptor implements HandshakeInterceptor {
 
     private final RedisTemplate<String, Object> redisTemplate;
 
+    private final TokenRevocationService tokenRevocationService;
+
     private final Environment environment;
 
     public WebSocketAuthInterceptor(JwtUtil jwtUtil, RedisTemplate<String, Object> redisTemplate,
-                                    Environment environment) {
+                                    TokenRevocationService tokenRevocationService, Environment environment) {
         this.jwtUtil = jwtUtil;
         this.redisTemplate = redisTemplate;
+        this.tokenRevocationService = tokenRevocationService;
         this.environment = environment;
     }
 
@@ -73,6 +77,12 @@ public class WebSocketAuthInterceptor implements HandshakeInterceptor {
             Long userId = claims.get("userId", Long.class);
             if (userId == null) {
                 log.warn("WebSocket 握手拒绝: token 缺少 userId");
+                return false;
+            }
+
+            // 改密/停用/强制下线后旧 token 不允许再建立 WS 连接收推送（与 AuthInterceptor 同一判定）
+            if (tokenRevocationService.isKicked(userId, claims.getIssuedAt())) {
+                log.warn("WebSocket 握手拒绝: 用户 {} 的 token 已被强制下线", userId);
                 return false;
             }
 

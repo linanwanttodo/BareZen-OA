@@ -93,15 +93,17 @@ public class SysApiKeyController {
         }
         String scopes = body.get("scopes");
         LocalDateTime expireTime = parseExpireTime(body.get("expireTime"));
+        Long userId = parseUserId(body.get("userId"));
 
         ISysApiKeyService.SysApiKeyCreated created = apiKeyService.createApiKey(
-                keyName.trim(), scopes, expireTime);
+                keyName.trim(), scopes, userId, expireTime);
 
         Map<String, Object> data = new HashMap<>();
         data.put("id", created.id());
         data.put("apiKey", created.apiKey());   // 明文：仅此一次返回
         data.put("keyName", created.keyName());
         data.put("scopes", created.scopes());
+        data.put("userId", created.userId());
         data.put("status", created.status());
         data.put("expireTime", created.expireTime());
         return Result.success(data);
@@ -156,11 +158,12 @@ public class SysApiKeyController {
             return Result.error("密钥名称不能超过 50 个字符");
         }
         
-        // 使用 LambdaUpdateWrapper 确保 expireTime 为 null 时也能被更新到数据库
+        // 使用 LambdaUpdateWrapper 确保 expireTime/userId 为 null 时也能被更新到数据库
         LambdaUpdateWrapper<SysApiKey> wrapper = new LambdaUpdateWrapper<>();
         wrapper.eq(SysApiKey::getId, id)
                 .set(SysApiKey::getKeyName, keyName.trim())
-                .set(SysApiKey::getScopes, body.get("scopes"));
+                .set(SysApiKey::getScopes, body.get("scopes"))
+                .set(SysApiKey::getUserId, parseUserId(body.get("userId")));
         
         String expireRaw = body.get("expireTime");
         if (expireRaw != null && !expireRaw.isBlank()) {
@@ -197,6 +200,7 @@ public class SysApiKeyController {
         Map<String, Object> m = new HashMap<>();
         m.put("id", key.getId());
         m.put("keyName", key.getKeyName());
+        m.put("userId", key.getUserId());
         m.put("maskedKey", mask(key.getApiKeyHash()));
         m.put("scopes", key.getScopes());
         m.put("status", key.getStatus());
@@ -224,6 +228,17 @@ public class SysApiKeyController {
             return LocalDateTime.parse(raw.trim().replace(' ', 'T'));
         } catch (Exception e) {
             throw new IllegalArgumentException("expireTime 格式不合法（应为 yyyy-MM-dd HH:mm:ss）");
+        }
+    }
+
+    private Long parseUserId(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        try {
+            return Long.parseLong(raw.trim());
+        } catch (Exception e) {
+            throw new IllegalArgumentException("userId 格式不合法（应为数字）");
         }
     }
 }

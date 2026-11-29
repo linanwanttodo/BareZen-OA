@@ -72,7 +72,7 @@ class SysApiKeyServiceImplTest {
                 return 1;
             }).when(apiKeyMapper).insert(any(SysApiKey.class));
 
-            var created = apiKeyService.createApiKey("测试密钥", "open:approval:read", null);
+            var created = apiKeyService.createApiKey("测试密钥", "open:approval:read", null, null);
 
             assertNotNull(created.id());
             assertTrue(created.apiKey().startsWith("bz_"), "明文 Key 必须带 bz_ 前缀");
@@ -94,7 +94,7 @@ class SysApiKeyServiceImplTest {
         void expireTime_passedThrough() {
             LocalDateTime expire = LocalDateTime.of(2026, 12, 31, 23, 59, 59);
 
-            var created = apiKeyService.createApiKey("短期密钥", null, expire);
+            var created = apiKeyService.createApiKey("短期密钥", null, null, expire);
 
             assertEquals(expire, created.expireTime());
             ArgumentCaptor<SysApiKey> captor = ArgumentCaptor.forClass(SysApiKey.class);

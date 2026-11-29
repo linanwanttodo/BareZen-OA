@@ -1032,6 +1032,8 @@ export default {
     maskedKey: '密钥标识',
     scopes: '权限范围',
     scopesPlaceholder: '如 open:approval:read,open:supply:read（逗号分隔，可选）',
+    bindUserId: '绑定用户ID',
+    bindUserIdPlaceholder: '留空则用户维度开放接口不可用',
     expireTime: '过期时间',
     expireTimePlaceholder: '留空表示永不过期',
     neverExpire: '永不过期',

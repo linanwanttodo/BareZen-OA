@@ -5,12 +5,14 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.linan.core.common.annotation.RateLimit;
 import com.linan.core.common.api.Result;
 import com.linan.core.security.OpenScope;
+import com.linan.core.security.interceptor.OpenApiInterceptor;
 import com.linan.hr.entity.AttLeaveRequest;
 import com.linan.hr.service.IAttLeaveRequestService;
 import com.linan.office.entity.OfficeSupply;
 import com.linan.office.service.IOfficeSupplyService;
 import com.linan.system.entity.SysNotice;
 import com.linan.system.service.ISysNoticeService;
+import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
 
@@ -68,7 +70,8 @@ public class OpenApiController {
     /**
      * 查询指定用户待审批的请假单（供外部系统聚合待办）
      *
-     * <p>userId 必填：仅允许按用户维度拉取本人待办，杜绝不传参数拉全量数据；
+     * <p>查询范围锁定为 API Key 绑定的用户（openApiUserId，由拦截器写入），
+     * 外部系统不能再传任意 userId 查他人数据；未绑定用户的 Key 调用返回 403。
      * 接口限流防外部系统异常调用打爆数据库；响应不携带请假事由等敏感字段。</p>
      */
     @OpenScope("open:approval:read")
@@ -76,10 +79,14 @@ public class OpenApiController {
     @Operation(summary = "查询用户待审批请假单")
     @GetMapping("/approvals/leave/pending")
     public Result<List<Map<String, Object>>> pendingLeaves(
-            @Parameter(description = "用户ID", required = true)
-            @RequestParam(required = true) Long userId,
             @Parameter(description = "返回条数上限，默认 20，最大 100")
-            @RequestParam(defaultValue = "20") Integer limit) {
+            @RequestParam(defaultValue = "20") Integer limit,
+            HttpServletRequest request) {
+
+        Long userId = (Long) request.getAttribute(OpenApiInterceptor.ATTR_USER_ID);
+        if (userId == null) {
+            return Result.error("该 API Key 未绑定用户，请先在管理端为密钥绑定所属用户");
+        }
 
         int safeLimit = Math.min(Math.max(limit, 1), 100);
         Page<AttLeaveRequest> page = leaveService.page(

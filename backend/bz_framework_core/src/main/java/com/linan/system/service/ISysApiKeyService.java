@@ -22,7 +22,7 @@ public interface ISysApiKeyService extends IService<SysApiKey> {
      * @param status     状态：0=启用
      * @param expireTime 过期时间
      */
-    record SysApiKeyCreated(Long id, String apiKey, String keyName, String scopes,
+    record SysApiKeyCreated(Long id, String apiKey, String keyName, String scopes, Long userId,
                             String status, LocalDateTime expireTime) {
     }
 
@@ -51,8 +51,9 @@ public interface ISysApiKeyService extends IService<SysApiKey> {
      *
      * @param keyName    密钥名称（用途标识，必填）
      * @param scopes     权限范围，逗号分隔，可为空
+     * @param userId     绑定的用户ID，可为空（null=未绑定，用户维度接口不可用）
      * @param expireTime 过期时间，可为空（空=永不过期）
      * @return 创建结果（含一次性的明文 Key）
      */
-    SysApiKeyCreated createApiKey(String keyName, String scopes, LocalDateTime expireTime);
+    SysApiKeyCreated createApiKey(String keyName, String scopes, Long userId, LocalDateTime expireTime);
 }

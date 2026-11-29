@@ -1,5 +1,6 @@
 package com.linan.system.spi;
 
+import com.linan.core.spi.permission.ApiKeyPrincipal;
 import com.linan.core.spi.permission.ApiKeyValidator;
 import com.linan.system.entity.SysApiKey;
 import com.linan.system.service.ISysApiKeyService;
@@ -21,8 +22,8 @@ public class ApiKeyValidatorImpl implements ApiKeyValidator {
     private final ISysApiKeyService apiKeyService;
 
     @Override
-    public String scopes(String apiKey) {
+    public ApiKeyPrincipal validate(String apiKey) {
         SysApiKey key = apiKeyService.validateApiKey(apiKey);
-        return key == null ? null : key.getScopes();
+        return key == null ? null : new ApiKeyPrincipal(key.getScopes(), key.getUserId());
     }
 }

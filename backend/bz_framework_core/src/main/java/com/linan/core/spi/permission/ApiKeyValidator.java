@@ -14,7 +14,7 @@ public interface ApiKeyValidator {
      * 校验明文 API Key
      *
      * @param apiKey 请求头 {@code X-Api-Key} 携带的明文密钥
-     * @return 有效时返回其权限范围 scopes（可能为空串）；无效/禁用/过期返回 {@code null}
+     * @return 有效时返回其主体（权限范围 + 绑定用户）；无效/禁用/过期返回 {@code null}
      */
-    String scopes(String apiKey);
+    ApiKeyPrincipal validate(String apiKey);
 }

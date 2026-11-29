@@ -29,6 +29,9 @@ public class SysApiKey extends BaseEntity {
     /** 权限范围，逗号分隔，如 open:approval:read */
     private String scopes;
 
+    /** 绑定的用户ID（NULL=未绑定，用户维度开放接口拒绝调用） */
+    private Long userId;
+
     /** 状态：0=启用 1=禁用 */
     private String status;
 

@@ -133,6 +133,9 @@
         <t-form-item name="scopes" :label="$t('openapi.scopes')">
           <t-input v-model="keyCreateForm.scopes" :placeholder="$t('openapi.scopesPlaceholder')" />
         </t-form-item>
+        <t-form-item name="userId" :label="$t('openapi.bindUserId')">
+          <t-input v-model="keyCreateForm.userId" :placeholder="$t('openapi.bindUserIdPlaceholder')" />
+        </t-form-item>
         <t-form-item name="expireTime" :label="$t('openapi.expireTime')">
           
 <t-date-picker v-model="keyCreateForm.expireTime" show-time value-type="YYYY-MM-DD HH:mm" style="width: 100%" :placeholder="$t('openapi.expireTimePlaceholder')" />
@@ -148,6 +151,9 @@
         </t-form-item>
         <t-form-item name="scopes" :label="$t('openapi.scopes')">
           <t-input v-model="keyEditForm.scopes" :placeholder="$t('openapi.scopesPlaceholder')" />
+        </t-form-item>
+        <t-form-item name="userId" :label="$t('openapi.bindUserId')">
+          <t-input v-model="keyEditForm.userId" :placeholder="$t('openapi.bindUserIdPlaceholder')" />
         </t-form-item>
         <t-form-item name="expireTime" :label="$t('openapi.expireTime')">
           
@@ -242,13 +248,13 @@ const keySearchForm = reactive({ keyName: '' })
 
 const keyCreateVisible = ref(false)
 const keyCreateFormRef = ref<FormInstanceFunctions>()
-const keyCreateForm = reactive({ keyName: '', scopes: '', expireTime: '' })
+const keyCreateForm = reactive({ keyName: '', scopes: '', userId: '', expireTime: '' })
 const keyResultVisible = ref(false)
 const createdPlainKey = ref('')
 
 const keyEditVisible = ref(false)
 const keyEditFormRef = ref<FormInstanceFunctions>()
-const keyEditForm = reactive({ id: '', keyName: '', scopes: '', expireTime: '' as string | undefined })
+const keyEditForm = reactive({ id: '', keyName: '', scopes: '', userId: '', expireTime: '' as string | undefined })
 
 onMounted(() => loadKeys())
 
@@ -283,6 +289,7 @@ async function handleKeyCreate() {
   const res = await createApiKeyApi({
     keyName: keyCreateForm.keyName.trim(),
     scopes: keyCreateForm.scopes.trim() || undefined,
+    userId: keyCreateForm.userId.trim() || undefined,
     expireTime: keyCreateForm.expireTime || undefined,
   })
   keyCreateVisible.value = false
@@ -296,6 +303,7 @@ function openKeyEdit(row: ApiKeyItem) {
   keyEditForm.id = row.id
   keyEditForm.keyName = row.keyName
   keyEditForm.scopes = row.scopes || ''
+  keyEditForm.userId = row.userId != null ? String(row.userId) : ''
   keyEditForm.expireTime = row.expireTime || undefined
   keyEditVisible.value = true
 }
@@ -310,6 +318,7 @@ async function handleKeyEdit() {
   await updateApiKeyApi(keyEditForm.id, {
     keyName: keyEditForm.keyName.trim(),
     scopes: keyEditForm.scopes.trim() || undefined,
+    userId: keyEditForm.userId.trim() || undefined,
     expireTime: keyEditForm.expireTime || undefined,
   })
   keyEditVisible.value = false
