@@ -30,26 +30,26 @@ import java.util.concurrent.ThreadPoolExecutor;
 @Configuration
 public class AsyncConfig implements AsyncConfigurer {
 
-    @Override
-    public Executor getAsyncExecutor() {
+    /**
+     * 全项目唯一的业务异步池：{@code @Async} 与手动注入（备份 stderr 消费、
+     * Redis 发布订阅）共用，不允许再新建其他业务线程池
+     */
+    @Bean(name = "asyncTaskExecutor")
+    public ThreadPoolTaskExecutor asyncTaskExecutor() {
         ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
         executor.setCorePoolSize(4);
         executor.setMaxPoolSize(8);
         executor.setQueueCapacity(200);
-        executor.setThreadNamePrefix("async-");
+        executor.setThreadNamePrefix("bz-async-");
         // 队列满时由调用线程执行，避免异步通知在极端流量下丢失
         executor.setRejectedExecutionHandler(new ThreadPoolExecutor.CallerRunsPolicy());
         executor.setWaitForTasksToCompleteOnShutdown(true);
         executor.setAwaitTerminationSeconds(30);
-        executor.initialize();
         return executor;
     }
 
-    /**
-     * 供需要显式注入线程池的组件使用（如手动 submit 的异步场景）
-     */
-    @Bean(name = "asyncTaskExecutor")
-    public Executor asyncTaskExecutor() {
-        return getAsyncExecutor();
+    @Override
+    public Executor getAsyncExecutor() {
+        return asyncTaskExecutor();
     }
 }

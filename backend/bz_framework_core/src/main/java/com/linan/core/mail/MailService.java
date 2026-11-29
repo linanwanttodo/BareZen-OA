@@ -47,7 +47,7 @@ public class MailService {
      * @param subject 主题
      * @param content 纯文本内容
      */
-    @Async
+    @Async("mailTaskExecutor")
     public void sendMailAsync(String to, String subject, String content) {
         if (!isEnabled()) {
             log.debug("SMTP 未配置，跳过邮件发送: to={}, subject={}", to, subject);
