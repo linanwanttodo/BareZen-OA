@@ -88,19 +88,35 @@ public class AuthServiceImpl implements IAuthService {
     private static final long AVATAR_MAX_SIZE = 2 * 1024 * 1024L;
 
     /**
-     * Lua 脚本：登录失败计数原子递增 + 指数退避延迟。
-     * KEYS[1]=失败计数 key；ARGV[1]=基础延迟秒数；ARGV[2]=最大延迟秒数
-     * 返回值=[当前失败次数, 应等待秒数]
+     * Lua 脚本：登录失败计数原子递增 + 指数退避锁定。
+     *
+     * <p>KEYS[1]=失败计数 key（固定窗口，窗口内只增不减）；KEYS[2]=账号锁定 key（TTL 即等待时间）。
+     * ARGV[1]=基础延迟秒数；ARGV[2]=最大延迟秒数；ARGV[3]=计数窗口秒数。
+     * 返回值=[当前失败次数, 应等待秒数]。</p>
+     *
+     * <p>计数窗口必须独立于退避延迟：若把计数 key 的 TTL 设成 delay，
+     * 等待时间一到计数就归零，退避永远停在第一次的 10 秒，起不到升级作用。</p>
      */
     private static final DefaultRedisScript<List> LOGIN_FAIL_SCRIPT = new DefaultRedisScript<>(
             "local current = redis.call('INCR', KEYS[1]) "
+                    + "if current == 1 then redis.call('EXPIRE', KEYS[1], tonumber(ARGV[3])) end "
                     + "local baseDelay = tonumber(ARGV[1]) "
                     + "local maxDelay = tonumber(ARGV[2]) "
                     + "local delay = math.min(baseDelay * math.pow(2, current - 1), maxDelay) "
-                    + "redis.call('EXPIRE', KEYS[1], math.ceil(delay)) "
-                    + "return {current, math.floor(delay)} ",
+                    + "local wait = math.floor(delay) "
+                    + "redis.call('SET', KEYS[2], wait, 'EX', math.ceil(delay)) "
+                    + "return {current, wait} ",
             List.class
     );
+
+    /** 账号失败计数 key 前缀（固定窗口内累加） */
+    private static final String ACCOUNT_FAIL_PREFIX = "account_fail:";
+
+    /** 账号锁定 key 前缀（TTL 即剩余等待时间） */
+    private static final String ACCOUNT_LOCK_PREFIX = "account_lock:";
+
+    /** 失败计数窗口：30 分钟内的失败次数累加，超过窗口自动清零 */
+    private static final long LOGIN_FAIL_WINDOW_SECONDS = TimeUnit.MINUTES.toSeconds(30);
 
     /**
      * Lua 脚本：IP 失败计数原子递增，仅首次失败时设置窗口 TTL，
@@ -143,15 +159,13 @@ public class AuthServiceImpl implements IAuthService {
             throw new BusinessException("操作过于频繁，请稍后再试");
         }
 
-        // 账号维度指数退避延迟检查
-        String accountFailKey = "account_fail:" + username;
-        List<Object> failResult = readAccountFailWithDelay(accountFailKey);
-        if (failResult != null && !failResult.isEmpty()) {
-            long waitSeconds = ((Number) failResult.get(1)).longValue();
-            if (waitSeconds > 0) {
-                recordLoginLog(username, "1", "账号需等待 " + waitSeconds + " 秒");
-                throw new BusinessException("登录失败次数过多，请 " + waitSeconds + " 秒后再试");
-            }
+        // 账号维度指数退避延迟检查：锁定 key 存在即处于等待期
+        String accountFailKey = ACCOUNT_FAIL_PREFIX + username;
+        String accountLockKey = ACCOUNT_LOCK_PREFIX + username;
+        long waitSeconds = readLockSeconds(accountLockKey);
+        if (waitSeconds > 0) {
+            recordLoginLog(username, "1", "账号需等待 " + waitSeconds + " 秒");
+            throw new BusinessException("登录失败次数过多，请 " + waitSeconds + " 秒后再试");
         }
 
         SysUser user = userMapper.selectOne(
@@ -175,7 +189,7 @@ public class AuthServiceImpl implements IAuthService {
         
         if (!PasswordUtil.matches(password, user.getPassword())) {
             // 密码错误时才记录账号失败计数
-            recordAccountFailure(accountFailKey);
+            recordAccountFailure(accountFailKey, accountLockKey);
             // 同时增加 IP 计数
             incrementIpFail(ipFailKey);
             recordLoginLog(username, "1", "密码错误");
@@ -186,6 +200,7 @@ public class AuthServiceImpl implements IAuthService {
 
         // 登录成功，清除所有失败计数
         redisTemplate.delete(accountFailKey);
+        redisTemplate.delete(accountLockKey);
         redisTemplate.delete(ipFailKey);
         recordLoginLog(username, "0", "登录成功");
 
@@ -446,32 +461,32 @@ public class AuthServiceImpl implements IAuthService {
      * 读取账号失败计数并计算指数退避延迟。
      * @return [failCount, delaySeconds]，若无记录返回 null
      */
-    private List<Object> readAccountFailWithDelay(String accountFailKey) {
+    /**
+     * 读取账号剩余锁定秒数。
+     *
+     * <p>Redis 异常时返回 0（放行到密码校验），不因缓存故障阻断登录；
+     * 此时仅失去退避保护，不影响可用性。</p>
+     */
+    private long readLockSeconds(String accountLockKey) {
         try {
-            Object value = redisTemplate.opsForValue().get(accountFailKey);
-            if (value instanceof Number) {
-                int failCount = ((Number) value).intValue();
-                long delay = Math.min(
-                    LOGIN_DELAY_BASE_SECONDS * (long) Math.pow(2, failCount - 1),
-                    LOGIN_MAX_DELAY_SECONDS
-                );
-                return List.of(failCount, delay);
-            }
+            Long ttl = redisTemplate.getExpire(accountLockKey, TimeUnit.SECONDS);
+            return ttl == null ? 0L : Math.max(ttl, 0L);
         } catch (Exception e) {
-            log.warn("读取账号失败计数失败: {}", e.getMessage());
+            log.warn("读取账号锁定状态失败: {}", e.getMessage());
+            return 0L;
         }
-        return null;
     }
 
     /**
      * 记录账号登录失败（仅递增计数，TTL 由 Lua 脚本管理）
      */
-    private void recordAccountFailure(String accountFailKey) {
+    private void recordAccountFailure(String accountFailKey, String accountLockKey) {
         try {
-            stringRedisTemplate.execute(LOGIN_FAIL_SCRIPT, 
-                List.of(accountFailKey), 
+            stringRedisTemplate.execute(LOGIN_FAIL_SCRIPT,
+                List.of(accountFailKey, accountLockKey),
                 String.valueOf(LOGIN_DELAY_BASE_SECONDS),
-                String.valueOf(LOGIN_MAX_DELAY_SECONDS));
+                String.valueOf(LOGIN_MAX_DELAY_SECONDS),
+                String.valueOf(LOGIN_FAIL_WINDOW_SECONDS));
         } catch (Exception e) {
             log.warn("记录账号登录失败计数失败: {}", e.getMessage());
         }

@@ -143,10 +143,10 @@ class AuthServiceImplTest {
     void login_locked() {
         when(captchaService.validate(anyString(), anyString())).thenReturn(null);
 
-        // 账号失败计数已存在：5 次失败 → 退避 10 * 2^4 = 160 秒。
-        // 实现从 redisTemplate 读取 account_fail:<username> 判定锁定，锁定时不得查询用户。
-        org.springframework.data.redis.core.ValueOperations<String, Object> valueOps = redisTemplate.opsForValue();
-        when(valueOps.get("account_fail:admin")).thenReturn(5L);
+        // 账号锁定 key 的剩余 TTL 即等待时间：5 次失败即退避 10 * 2^4 = 160 秒。
+        // 实现从 account_lock:<username> 的 TTL 判定锁定，锁定时不得查询用户。
+        when(redisTemplate.getExpire("account_lock:admin", java.util.concurrent.TimeUnit.SECONDS))
+                .thenReturn(160L);
 
         LoginRequest req = new LoginRequest();
         req.setUsername("admin");
