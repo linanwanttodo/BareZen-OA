@@ -1,6 +1,7 @@
 package com.linan.office.service;
 
 import com.linan.core.common.exception.BusinessException;
+import com.linan.core.security.interceptor.AuthInterceptor;
 import com.linan.office.entity.OfficeMeetingBooking;
 import com.linan.office.entity.OfficeMeetingRoom;
 import com.linan.web.BareZenApplication;
@@ -12,6 +13,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.lang.reflect.Field;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.UUID;
@@ -178,6 +180,107 @@ class OfficeMeetingBookingServiceTest {
         OfficeMeetingBooking after = bookingService.getById(booking.getId());
         assertEquals("改期后的会议", after.getTitle());
         assertEquals(future(2, 14), after.getStartTime());
+    }
+
+    @Test
+    @DisplayName("取消：保留记录并写入取消人与取消时间")
+    void cancelBooking_keepsRecordWithAudit() throws Exception {
+        OfficeMeetingBooking booking = newBooking(future(1, 10), future(1, 12));
+        bookingService.saveBooking(booking);
+
+        setCurrentUser(7L, "张三");
+        try {
+            bookingService.cancelBooking(booking.getId());
+        } finally {
+            clearCurrentUser();
+        }
+
+        OfficeMeetingBooking after = bookingService.getById(booking.getId());
+        assertNotNull(after, "取消后记录必须保留，便于审计追溯");
+        assertEquals("1", after.getStatus());
+        assertNotNull(after.getCancelTime());
+        assertEquals(7L, after.getCancelBy());
+        assertEquals("张三", after.getCancelByName());
+    }
+
+    @Test
+    @DisplayName("取消：重复取消被原子条件拦截")
+    void cancelBooking_twice_rejected() {
+        OfficeMeetingBooking booking = newBooking(future(1, 10), future(1, 12));
+        bookingService.saveBooking(booking);
+        bookingService.cancelBooking(booking.getId());
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> bookingService.cancelBooking(booking.getId()));
+        assertTrue(ex.getMessage().contains("取消失败"), "实际提示: " + ex.getMessage());
+    }
+
+    @Test
+    @DisplayName("本人取消：非预订人无法取消他人预订")
+    void cancelByBooker_wrongBooker_rejected() throws Exception {
+        setCurrentUser(1L, "预订人");
+        try {
+            OfficeMeetingBooking booking = newBooking(future(1, 10), future(1, 12));
+            bookingService.saveBooking(booking);
+
+            Long id = booking.getId();
+            assertThrows(BusinessException.class, () -> bookingService.cancelBookingByBooker(id, 2L));
+            assertEquals("0", bookingService.getById(id).getStatus());
+
+            bookingService.cancelBookingByBooker(id, 1L);
+            assertEquals("1", bookingService.getById(id).getStatus());
+        } finally {
+            clearCurrentUser();
+        }
+    }
+
+    @Test
+    @DisplayName("取消释放时间段：已取消的预订不再参与冲突判定")
+    void cancelBooking_releasesTimeSlot() {
+        OfficeMeetingBooking first = newBooking(future(1, 10), future(1, 12));
+        bookingService.saveBooking(first);
+        bookingService.cancelBooking(first.getId());
+
+        OfficeMeetingBooking second = newBooking(future(1, 10), future(1, 12));
+        second.setTitle("同一时间段重新预订");
+        bookingService.saveBooking(second);
+
+        assertEquals("同一时间段重新预订", bookingService.getById(second.getId()).getTitle());
+    }
+
+    @Test
+    @DisplayName("编辑：已取消的预订不可再改")
+    void updateBooking_cancelled_rejected() {
+        OfficeMeetingBooking booking = newBooking(future(1, 10), future(1, 12));
+        bookingService.saveBooking(booking);
+        bookingService.cancelBooking(booking.getId());
+
+        OfficeMeetingBooking change = newBooking(future(2, 14), future(2, 15));
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> bookingService.updateBooking(booking.getId(), change));
+        assertTrue(ex.getMessage().contains("已取消"), "实际提示: " + ex.getMessage());
+    }
+
+    private static void setCurrentUser(Long userId, String userName) throws Exception {
+        setThreadLocal("currentUserIdHolder", userId);
+        setThreadLocal("currentUsernameHolder", userName);
+    }
+
+    private static void clearCurrentUser() throws Exception {
+        setThreadLocal("currentUserIdHolder", null);
+        setThreadLocal("currentUsernameHolder", null);
+    }
+
+    private static void setThreadLocal(String fieldName, Object value) throws Exception {
+        Field field = AuthInterceptor.class.getDeclaredField(fieldName);
+        field.setAccessible(true);
+        @SuppressWarnings("unchecked")
+        ThreadLocal<Object> holder = (ThreadLocal<Object>) field.get(null);
+        if (value == null) {
+            holder.remove();
+        } else {
+            holder.set(value);
+        }
     }
 
     private OfficeMeetingBooking newBooking(String start, String end) {

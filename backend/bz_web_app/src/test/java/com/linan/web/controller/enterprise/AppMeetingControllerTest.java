@@ -191,25 +191,20 @@ class AppMeetingControllerTest {
     }
 
     @Test
-    @DisplayName("取消成功：本人预订执行带归属条件的原子删除")
-    void cancel_success_conditionalRemove() throws Exception {
+    @DisplayName("取消成功：本人预订走带归属条件的软取消")
+    void cancel_success_conditionalUpdate() throws Exception {
         setThreadLocal("currentUserIdHolder", 1L);
         OfficeMeetingBooking booking = new OfficeMeetingBooking();
         booking.setId(1L);
         booking.setBookerId(1L);
         booking.setTitle("项目周会");
         when(bookingService.getById(1L)).thenReturn(booking);
-        when(bookingService.remove(any(LambdaQueryWrapper.class))).thenReturn(true);
 
         var result = controller.cancel(1L);
 
         assertEquals(200, result.getCode());
-        @SuppressWarnings("unchecked")
-        ArgumentCaptor<LambdaQueryWrapper> captor = ArgumentCaptor.forClass(LambdaQueryWrapper.class);
-        verify(bookingService).remove(captor.capture());
-        String sqlSegment = captor.getValue().getSqlSegment();
-        assertTrue(sqlSegment.contains("booker_id"), "删除条件必须包含归属字段 booker_id");
-        assertTrue(sqlSegment.contains("id"), "删除条件必须包含主键 id");
+        verify(bookingService).cancelBookingByBooker(1L, 1L);
+        verify(bookingService, never()).remove(any(LambdaQueryWrapper.class));
         verify(bookingService, never()).removeById(anyLong());
     }
 
@@ -226,6 +221,7 @@ class AppMeetingControllerTest {
 
         assertEquals(500, result.getCode());
         assertEquals("无权取消该预订", result.getMsg());
+        verify(bookingService, never()).cancelBookingByBooker(anyLong(), anyLong());
         verify(bookingService, never()).remove(any(LambdaQueryWrapper.class));
         verify(bookingService, never()).removeById(anyLong());
     }
@@ -240,6 +236,7 @@ class AppMeetingControllerTest {
 
         assertEquals(500, result.getCode());
         assertEquals("记录不存在", result.getMsg());
+        verify(bookingService, never()).cancelBookingByBooker(anyLong(), anyLong());
         verify(bookingService, never()).remove(any(LambdaQueryWrapper.class));
     }
 

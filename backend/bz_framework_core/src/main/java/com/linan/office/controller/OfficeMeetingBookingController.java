@@ -49,7 +49,8 @@ public class OfficeMeetingBookingController {
             @RequestParam(defaultValue = "1") Integer pageNum,
             @RequestParam(defaultValue = "10") Integer pageSize,
             @RequestParam(required = false) String title,
-            @RequestParam(required = false) Long roomId) {
+            @RequestParam(required = false) Long roomId,
+            @RequestParam(required = false) String status) {
 
         Page<OfficeMeetingBooking> page = new Page<>(pageNum, pageSize);
         LambdaQueryWrapper<OfficeMeetingBooking> wrapper = new LambdaQueryWrapper<>();
@@ -60,6 +61,9 @@ public class OfficeMeetingBookingController {
         if (roomId != null) {
             wrapper.eq(OfficeMeetingBooking::getRoomId, roomId);
         }
+        // 默认只返回未取消的预订；显式传 status=1 可查已取消记录（审计用途）
+        wrapper.eq(OfficeMeetingBooking::getStatus,
+                status == null || status.isBlank() ? "0" : status);
         wrapper.orderByDesc(OfficeMeetingBooking::getStartTime);
         IPage<OfficeMeetingBooking> result = bookingService.page(page, wrapper);
         return Result.page(result);
@@ -87,12 +91,15 @@ public class OfficeMeetingBookingController {
     }
 
     /**
-     * 删除会议预订（预订人本人 OR 持删除权限，双轨校验）
+     * 取消会议预订（预订人本人 OR 持取消权限，双轨校验）
+     *
+     * <p>软取消：状态置为已取消并记录取消人与时间，预订行保留可追溯，
+     * 已取消预订不再占用会议室时段。</p>
      *
      * <p>移除方法级 @RequirePermission：否则预订人本人（无删除按钮权限）会被切面先行拦截，
-     * 无法删除自己的预订；改为方法内 isOwner || hasPermission 双轨放行。</p>
+     * 无法取消自己的预订；改为方法内 isOwner || hasPermission 双轨放行。</p>
      */
-    @Operation(summary = "删除会议预订")
+    @Operation(summary = "取消会议预订")
     @OperLog(title = "会议预订", businessType = 3)
     @DeleteMapping("/{id}")
     public Result<Void> delete(@PathVariable Long id) {
@@ -105,10 +112,10 @@ public class OfficeMeetingBookingController {
             return Result.error("预订不存在");
         }
         if (!permissionSupport.isOwnerOrHasPermission(userId, booking.getBookerId(), "office:meeting:delete")) {
-            return Result.error("无权限删除该预订");
+            return Result.error("无权限取消该预订");
         }
-        boolean ok = bookingService.removeById(id);
-        return ok ? Result.success(null) : Result.error("删除失败");
+        bookingService.cancelBooking(id);
+        return Result.success(null);
     }
 
     /**

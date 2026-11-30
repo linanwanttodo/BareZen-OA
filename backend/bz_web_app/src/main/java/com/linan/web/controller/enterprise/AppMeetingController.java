@@ -80,6 +80,7 @@ public class AppMeetingController {
         // 该时段已被占用的会议室（区间重叠即占用）
         List<Long> roomIds = enabledRooms.stream().map(OfficeMeetingRoom::getId).toList();
         Set<Long> busyRoomIds = bookingService.list(new LambdaQueryWrapper<OfficeMeetingBooking>()
+                .eq(OfficeMeetingBooking::getStatus, "0")
                         .select(OfficeMeetingBooking::getRoomId)
                         .in(OfficeMeetingBooking::getRoomId, roomIds)
                         .lt(OfficeMeetingBooking::getStartTime, end)
@@ -179,8 +180,9 @@ public class AppMeetingController {
      * 取消我的会议预订
      * PUT /api/app/v1/meetings/{id}/cancel
      *
-     * <p>仅本人可取消；会议预订无审批状态字段，取消即删除预订记录，房间占用随之释放。
-     * 带归属条件的删除与并发编辑竞态时保证不误删他人数据。</p>
+     * <p>仅本人可取消；取消为软取消，状态置为已取消并记录取消人与时间，
+     * 预订行保留可追溯，房间占用随之释放。带归属条件的条件更新在并发编辑
+     * 竞态时保证不会误取消他人数据。</p>
      */
     @Operation(summary = "取消会议预订")
     @OperLog(title = "会议预订", businessType = 3)
@@ -198,11 +200,9 @@ public class AppMeetingController {
         if (!userId.equals(booking.getBookerId())) {
             return Result.error("无权取消该预订");
         }
-        // 原子条件删除：id + bookerId 双条件，避免并发窗口内记录归属变化被误删
-        boolean ok = bookingService.remove(new LambdaQueryWrapper<OfficeMeetingBooking>()
-                .eq(OfficeMeetingBooking::getId, id)
-                .eq(OfficeMeetingBooking::getBookerId, userId));
-        return ok ? Result.success(null) : Result.error("取消失败，请刷新后重试");
+        // 原子条件更新：id + bookerId + status 三条件，避免并发窗口内记录归属变化被误取消
+        bookingService.cancelBookingByBooker(id, userId);
+        return Result.success(null);
     }
 
     /** 启用状态会议室列表（预订下拉与时段可用查询共用） */

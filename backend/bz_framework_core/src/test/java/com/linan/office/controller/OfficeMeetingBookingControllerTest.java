@@ -125,18 +125,18 @@ class OfficeMeetingBookingControllerTest {
     // ==================== T13：删除所有权双轨 ====================
 
     @Test
-    @DisplayName("预订人本人删除自己的预订放行")
+    @DisplayName("预订人本人取消自己的预订放行，走软取消而非物理删除")
     void delete_bookerOwner_allowed() {
         OfficeMeetingBooking booking = new OfficeMeetingBooking();
         booking.setId(1L);
         booking.setBookerId(1L);
         when(bookingService.getById(1L)).thenReturn(booking);
-        when(bookingService.removeById(1L)).thenReturn(true);
 
         Result<Void> result = controller.delete(1L);
 
         assertEquals(200, result.getCode());
-        verify(bookingService).removeById(1L);
+        verify(bookingService).cancelBooking(1L);
+        verify(bookingService, never()).removeById(anyLong());
     }
 
     @Test
@@ -153,7 +153,8 @@ class OfficeMeetingBookingControllerTest {
 
         assertEquals(500, result.getCode());
         assertTrue(result.getMsg().contains("无权限"));
-        verify(bookingService, never()).removeById(2L);
+        verify(bookingService, never()).cancelBooking(2L);
+        verify(bookingService, never()).removeById(anyLong());
     }
 
     @Test
@@ -165,12 +166,11 @@ class OfficeMeetingBookingControllerTest {
         booking.setBookerId(1L);
         when(bookingService.getById(3L)).thenReturn(booking);
         when(permissionService.hasPermission(2L, "office:meeting:delete")).thenReturn(true);
-        when(bookingService.removeById(3L)).thenReturn(true);
 
         Result<Void> result = controller.delete(3L);
 
         assertEquals(200, result.getCode());
-        verify(bookingService).removeById(3L);
+        verify(bookingService).cancelBooking(3L);
     }
 
     @Test

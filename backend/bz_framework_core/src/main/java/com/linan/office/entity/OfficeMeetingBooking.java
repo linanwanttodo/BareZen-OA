@@ -7,6 +7,8 @@ import jakarta.validation.constraints.NotNull;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
 
+import java.time.LocalDateTime;
+
 /**
  * 会议预订实体，对应 office_meeting_booking 表
  *
@@ -45,4 +47,16 @@ public class OfficeMeetingBooking extends BaseEntity {
 
     /** 备注 */
     private String remark;
+
+    /** 状态：0=已预订 1=已取消 */
+    private String status;
+
+    /** 取消时间 */
+    private LocalDateTime cancelTime;
+
+    /** 取消人用户ID */
+    private Long cancelBy;
+
+    /** 取消人姓名 */
+    private String cancelByName;
 }

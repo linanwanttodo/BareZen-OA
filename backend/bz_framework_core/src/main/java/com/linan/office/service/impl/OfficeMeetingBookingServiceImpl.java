@@ -1,5 +1,6 @@
 package com.linan.office.service.impl;
 
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.linan.core.common.exception.BusinessException;
 import com.linan.core.security.interceptor.AuthInterceptor;
@@ -25,6 +26,10 @@ public class OfficeMeetingBookingServiceImpl extends ServiceImpl<OfficeMeetingBo
         implements IOfficeMeetingBookingService {
 
     private final OfficeMeetingRoomMapper roomMapper;
+
+    /** 预订状态：0=已预订（占用时段） 1=已取消（让出时段，保留审计） */
+    private static final String STATUS_BOOKED = "0";
+    private static final String STATUS_CANCELLED = "1";
 
     /** 预订时间统一格式：数据库存 yyyy-MM-dd HH:mm，兼容前端带秒的输入 */
     private static final DateTimeFormatter TIME_FORMATTER =
@@ -57,6 +62,7 @@ public class OfficeMeetingBookingServiceImpl extends ServiceImpl<OfficeMeetingBo
         // 时间冲突校验：同一会议室时间区间重叠则拒绝
         long conflict = lambdaQuery()
                 .eq(OfficeMeetingBooking::getRoomId, booking.getRoomId())
+                .eq(OfficeMeetingBooking::getStatus, STATUS_BOOKED)
                 .and(w -> w
                         .lt(OfficeMeetingBooking::getStartTime, booking.getEndTime())
                         .gt(OfficeMeetingBooking::getEndTime, booking.getStartTime()))
@@ -89,6 +95,9 @@ public class OfficeMeetingBookingServiceImpl extends ServiceImpl<OfficeMeetingBo
         if (existing == null) {
             throw new BusinessException("预订不存在");
         }
+        if (STATUS_CANCELLED.equals(existing.getStatus())) {
+            throw new BusinessException("该预订已取消，不能编辑");
+        }
 
         // 悲观锁：锁定会议室行，使同一会议室的并发编辑串行化，
         // 防止两个编辑请求同时通过时间冲突校验后互相覆盖（与 saveBooking 同样的行锁机制）
@@ -110,6 +119,7 @@ public class OfficeMeetingBookingServiceImpl extends ServiceImpl<OfficeMeetingBo
         // 时间冲突校验：排除自身 id
         long conflict = lambdaQuery()
                 .eq(OfficeMeetingBooking::getRoomId, existing.getRoomId())
+                .eq(OfficeMeetingBooking::getStatus, STATUS_BOOKED)
                 .ne(OfficeMeetingBooking::getId, id)
                 .and(w -> w
                         .lt(OfficeMeetingBooking::getStartTime, existing.getEndTime())
@@ -121,6 +131,42 @@ public class OfficeMeetingBookingServiceImpl extends ServiceImpl<OfficeMeetingBo
 
         if (!updateById(existing)) {
             throw new BusinessException("编辑失败");
+        }
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void cancelBooking(Long id) {
+        doCancel(id, null);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void cancelBookingByBooker(Long id, Long bookerId) {
+        doCancel(id, bookerId);
+    }
+
+    /**
+     * 软取消实现：条件更新 status 0 -> 1，写入取消人与取消时间。
+     *
+     * <p>用条件更新而不是先读后写，避免两个取消请求并发时后一个覆盖前一个的审计字段；
+     * 0 行更新说明记录已被取消或已被删除，直接提示刷新。</p>
+     *
+     * @param bookerId 非空时追加归属条件（本人取消路径）
+     */
+    private void doCancel(Long id, Long bookerId) {
+        LambdaUpdateWrapper<OfficeMeetingBooking> wrapper = new LambdaUpdateWrapper<OfficeMeetingBooking>()
+                .eq(OfficeMeetingBooking::getId, id)
+                .eq(OfficeMeetingBooking::getStatus, STATUS_BOOKED)
+                .set(OfficeMeetingBooking::getStatus, STATUS_CANCELLED)
+                .set(OfficeMeetingBooking::getCancelTime, LocalDateTime.now())
+                .set(OfficeMeetingBooking::getCancelBy, AuthInterceptor.getCurrentUserId())
+                .set(OfficeMeetingBooking::getCancelByName, AuthInterceptor.getCurrentUsername());
+        if (bookerId != null) {
+            wrapper.eq(OfficeMeetingBooking::getBookerId, bookerId);
+        }
+        if (!update(wrapper)) {
+            throw new BusinessException("取消失败，预订可能已被取消或删除，请刷新后重试");
         }
     }
 
