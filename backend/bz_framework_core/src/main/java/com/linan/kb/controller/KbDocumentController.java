@@ -6,12 +6,15 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.linan.core.common.annotation.OperLog;
 import com.linan.core.common.api.PageResult;
 import com.linan.core.common.api.Result;
+import com.linan.core.common.util.DigestUtil;
+import com.linan.core.common.util.IpUtil;
 import com.linan.core.security.RequirePermission;
 import com.linan.core.security.interceptor.AuthInterceptor;
 import com.linan.kb.entity.KbDocument;
 import com.linan.kb.entity.KbDocumentVersion;
 import com.linan.kb.service.IKbDocumentService;
 import com.linan.kb.service.IKbDocumentVersionService;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
@@ -36,7 +39,7 @@ import java.util.List;
 public class KbDocumentController {
 
     private final IKbDocumentService documentService;
-
+    private final IpUtil ipUtil;
     private final IKbDocumentVersionService versionService;
 
     /**
@@ -130,13 +133,26 @@ public class KbDocumentController {
     }
 
     /**
-     * 文档详情（浏览时自动 +1 浏览量）
+     * 文档详情（浏览量经去重缓冲累计，由定时任务批量回写）
      */
     @RequirePermission("kb:document:list")
     @Operation(summary = "查询文档详情")
     @GetMapping("/{id}")
-    public Result<KbDocument> getById(@PathVariable Long id) {
-        return Result.success(documentService.viewDocument(id));
+    public Result<KbDocument> getById(@PathVariable Long id, HttpServletRequest request) {
+        String viewerKey = buildViewerKey(request);
+        return Result.success(documentService.viewDocument(id, viewerKey));
+    }
+
+    /**
+     * 登录用户按用户 ID 去重，未登录（理论不可达）按 IP 摘要去重
+     */
+    private String buildViewerKey(HttpServletRequest request) {
+        Long userId = AuthInterceptor.getCurrentUserId();
+        if (userId != null) {
+            return "u" + userId;
+        }
+        String ip = ipUtil.getClientIp(request);
+        return "ip" + DigestUtil.sha256Hex(ip).substring(0, 16);
     }
 
     /**

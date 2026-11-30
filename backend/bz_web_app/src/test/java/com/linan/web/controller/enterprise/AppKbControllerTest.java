@@ -32,6 +32,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.never;
@@ -190,13 +191,13 @@ class AppKbControllerTest {
         setThreadLocal("currentUserIdHolder", 9L);
         when(documentService.getById(1L)).thenReturn(publishedDoc());
         when(permissionService.hasPermission(9L, "kb:document:list")).thenReturn(false);
-        when(documentService.viewDocument(1L)).thenReturn(publishedDoc());
+        when(documentService.viewDocument(eq(1L), anyString())).thenReturn(publishedDoc());
 
         Result<KbDocument> result = controller.detail(1L);
 
         assertEquals(200, result.getCode());
         assertEquals("员工手册", result.getData().getTitle());
-        verify(documentService).viewDocument(1L);
+        verify(documentService).viewDocument(eq(1L), anyString());
     }
 
     @Test
@@ -212,15 +213,15 @@ class AppKbControllerTest {
 
         assertEquals(500, denied.getCode());
         assertEquals("文档未发布或已下线", denied.getMsg());
-        verify(documentService, never()).viewDocument(any());
+        verify(documentService, never()).viewDocument(any(), anyString());
 
         // 管理员（持 kb:document:list 权限）可查看草稿
         setThreadLocal("currentUserIdHolder", 1L);
         when(permissionService.hasPermission(1L, "kb:document:list")).thenReturn(true);
-        when(documentService.viewDocument(2L)).thenReturn(draft);
+        when(documentService.viewDocument(eq(2L), anyString())).thenReturn(draft);
         Result<KbDocument> allowed = controller.detail(2L);
         assertEquals(200, allowed.getCode());
-        verify(documentService).viewDocument(2L);
+        verify(documentService).viewDocument(eq(2L), anyString());
     }
 
     @Test
@@ -233,7 +234,7 @@ class AppKbControllerTest {
 
         assertEquals(500, result.getCode());
         assertEquals("文档不存在", result.getMsg());
-        verify(documentService, never()).viewDocument(anyLong());
+        verify(documentService, never()).viewDocument(anyLong(), anyString());
         verify(permissionService, never()).hasPermission(anyLong(), anyString());
     }
 
@@ -245,7 +246,7 @@ class AppKbControllerTest {
         assertEquals(500, result.getCode());
         assertEquals("请先登录", result.getMsg());
         verify(documentService, never()).getById(any());
-        verify(documentService, never()).viewDocument(any());
+        verify(documentService, never()).viewDocument(any(), anyString());
     }
 
     @Test

@@ -31,7 +31,7 @@ import java.util.List;
  * 接口不接收 status 参数，草稿文档对非管理员一律不可见。</p>
  *
  * <p>分类列表与文档查询复用 {@link IKbCategoryService} / {@link IKbDocumentService}，
- * 详情浏览量自增复用 {@link IKbDocumentService#viewDocument} 的原子自增
+ * 详情浏览量经去重缓冲累计（按用户 ID 去重），由定时任务批量回写
  * （setSql view_count = view_count + 1，并发安全）。</p>
  *
  * @author BareZen Team
@@ -129,7 +129,7 @@ public class AppKbController {
         if (!STATUS_PUBLISHED.equals(doc.getStatus()) && !admin) {
             return Result.error("文档未发布或已下线");
         }
-        // 复用管理端浏览量原子自增（setSql view_count = view_count + 1，并发安全）
-        return Result.success(documentService.viewDocument(id));
+        // 同一用户一天只计 1 次；增量由调度任务批量回写，避免每次 GET 打库
+        return Result.success(documentService.viewDocument(id, "u" + userId));
     }
 }

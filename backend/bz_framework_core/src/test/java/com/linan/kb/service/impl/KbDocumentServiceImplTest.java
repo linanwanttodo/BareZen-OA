@@ -46,7 +46,8 @@ class KbDocumentServiceImplTest {
 
     @BeforeEach
     void setUp() throws Exception {
-        service = new KbDocumentServiceImpl(versionService, versionMapper, permissionService);
+        service = new KbDocumentServiceImpl(versionService, versionMapper, permissionService,
+                new com.linan.core.kb.ViewCountBuffer(new org.springframework.data.redis.core.StringRedisTemplate()));
         Field baseMapper = KbDocumentServiceImpl.class.getSuperclass().getDeclaredField("baseMapper");
         baseMapper.setAccessible(true);
         baseMapper.set(service, mapper);
@@ -184,6 +185,6 @@ class KbDocumentServiceImplTest {
     @DisplayName("viewDocument：文档不存在抛业务异常")
     void viewDocument_notFound() {
         when(mapper.selectById(11L)).thenReturn(null);
-        assertThrows(BusinessException.class, () -> service.viewDocument(11L));
+        assertThrows(BusinessException.class, () -> service.viewDocument(11L, "u7"));
     }
 }

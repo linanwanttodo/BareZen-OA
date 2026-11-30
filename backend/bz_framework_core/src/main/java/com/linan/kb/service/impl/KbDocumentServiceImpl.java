@@ -2,6 +2,7 @@ package com.linan.kb.service.impl;
 
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.linan.core.common.exception.BusinessException;
+import com.linan.core.kb.ViewCountBuffer;
 import com.linan.core.security.PermissionService;
 import com.linan.core.security.interceptor.AuthInterceptor;
 import com.linan.kb.entity.KbDocument;
@@ -11,10 +12,13 @@ import com.linan.kb.mapper.KbDocumentVersionMapper;
 import com.linan.kb.service.IKbDocumentService;
 import com.linan.kb.service.IKbDocumentVersionService;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
+import java.util.Map;
 
 /**
  * 知识文档服务实现
@@ -22,6 +26,7 @@ import java.util.List;
  * <p>集中承载版本快照、作者兜底、浏览量自增、删除双轨校验等业务规则，
  * 使 Controller 退化为参数绑定与 Result 委托。</p>
  */
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class KbDocumentServiceImpl extends ServiceImpl<KbDocumentMapper, KbDocument>
@@ -30,6 +35,7 @@ public class KbDocumentServiceImpl extends ServiceImpl<KbDocumentMapper, KbDocum
     private final IKbDocumentVersionService versionService;
     private final KbDocumentVersionMapper versionMapper;
     private final PermissionService permissionService;
+    private final ViewCountBuffer viewCountBuffer;
 
     /** 文档状态：草稿（新建文档的默认状态，1=已发布） */
     private static final String STATUS_DRAFT = "0";
@@ -91,18 +97,40 @@ public class KbDocumentServiceImpl extends ServiceImpl<KbDocumentMapper, KbDocum
     }
 
     @Override
-    public KbDocument viewDocument(Long id) {
+    public KbDocument viewDocument(Long id, String viewerKey) {
         KbDocument doc = getById(id);
         if (doc == null) {
             throw new BusinessException("文档不存在");
         }
-        // 浏览量 +1（幂等，仅统计）
-        lambdaUpdate()
-                .eq(KbDocument::getId, id)
-                .setSql("view_count = view_count + 1")
-                .update();
-        doc.setViewCount(doc.getViewCount() != null ? doc.getViewCount() + 1 : 1);
+        viewCountBuffer.recordView(id, viewerKey);
         return doc;
+    }
+
+    /**
+     * 每分钟把浏览增量批量回写。tryBeginFlush 保证上一轮未结束时本轮直接跳过；
+     * drainAll 与 UPDATE 之间的重启窗口最多丢 1 分钟增量，浏览量场景可接受
+     */
+    @Override
+    @Scheduled(fixedDelay = 60000, initialDelay = 60000)
+    public void flushViewCounts() {
+        if (!viewCountBuffer.tryBeginFlush()) {
+            return;
+        }
+        try {
+            Map<Long, Long> pending = viewCountBuffer.drainAll();
+            if (pending.isEmpty()) {
+                return;
+            }
+            pending.forEach((docId, delta) ->
+                    lambdaUpdate()
+                            .eq(KbDocument::getId, docId)
+                            .setSql("view_count = view_count + " + delta)
+                            .update());
+            log.info("浏览量批量回写完成: {} 个文档, {} 次", pending.size(),
+                    pending.values().stream().mapToLong(Long::longValue).sum());
+        } finally {
+            viewCountBuffer.endFlush();
+        }
     }
 
     /**

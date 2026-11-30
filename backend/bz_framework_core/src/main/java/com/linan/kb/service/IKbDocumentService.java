@@ -36,10 +36,16 @@ public interface IKbDocumentService extends IService<KbDocument> {
     boolean deleteDocument(Long id, Long userId);
 
     /**
-     * 浏览文档：返回文档并将浏览量原子 +1
+     * 浏览文档：返回文档；浏览量经去重缓冲累计，由定时任务批量回写
      *
-     * @param id 文档 ID
-     * @return 文档（浏览量已自增）
+     * @param id        文档 ID
+     * @param viewerKey 浏览者标识（用户 ID 或 IP 摘要），用于按人按天去重
+     * @return 文档
      */
-    KbDocument viewDocument(Long id);
+    KbDocument viewDocument(Long id, String viewerKey);
+
+    /**
+     * 把缓冲中的浏览增量批量回写数据库（调度任务调用）
+     */
+    void flushViewCounts();
 }
