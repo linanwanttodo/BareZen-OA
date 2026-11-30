@@ -153,11 +153,17 @@ public class AssetItemServiceImpl extends ServiceImpl<AssetItemMapper, AssetItem
         if ("3".equals(item.getStatus())) {
             throw new BusinessException("该资产已报废");
         }
-        item.setStatus("3");
-        item.setScrapDate(LocalDate.now().toString());
-        boolean ok = updateById(item);
+        if ("1".equals(item.getStatus())) {
+            throw new BusinessException("该资产正在借用中，请先归还后再报废");
+        }
+        // 条件更新：只允许从在库/维修中流转为报废，防止并发借用被覆盖
+        boolean ok = update(new LambdaUpdateWrapper<AssetItem>()
+                .eq(AssetItem::getId, id)
+                .in(AssetItem::getStatus, "0", "2")
+                .set(AssetItem::getStatus, "3")
+                .set(AssetItem::getScrapDate, LocalDate.now().toString()));
         if (!ok) {
-            throw new BusinessException("报废失败");
+            throw new BusinessException("报废失败，资产状态已变更，请刷新后重试");
         }
     }
 }

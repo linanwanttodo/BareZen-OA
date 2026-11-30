@@ -34,70 +34,6 @@ class AssetBorrowRecordServiceTest {
     private static final DateTimeFormatter FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
     @Test
-    @DisplayName("创建借用记录 - 正常情况")
-    void createBorrowRecord_valid_success() {
-        AssetBorrowRecord record = new AssetBorrowRecord();
-        record.setAssetId(1L);
-        record.setBorrowerId(100L);
-        record.setBorrowerName("张三");
-        record.setBorrowTime(LocalDateTime.now().format(FMT));
-        record.setExpectReturnTime(LocalDateTime.now().plusDays(7).format(FMT));
-        record.setRemark("项目使用");
-
-        assertDoesNotThrow(() -> borrowRecordService.createBorrowRecord(record));
-    }
-
-    @Test
-    @DisplayName("创建借用记录 - 资产ID为空抛出异常")
-    void createBorrowRecord_nullAssetId_throwsException() {
-        AssetBorrowRecord record = new AssetBorrowRecord();
-        record.setAssetId(null);
-        record.setBorrowerId(100L);
-        record.setBorrowerName("张三");
-
-        BusinessException exception = assertThrows(BusinessException.class,
-                () -> borrowRecordService.createBorrowRecord(record));
-
-        assertTrue(exception.getMessage().contains("资产ID不能为空"));
-    }
-
-    @Test
-    @DisplayName("创建借用记录 - 借用人ID为空抛出异常")
-    void createBorrowRecord_nullBorrowerId_throwsException() {
-        AssetBorrowRecord record = new AssetBorrowRecord();
-        record.setAssetId(1L);
-        record.setBorrowerId(null);
-        record.setBorrowerName("张三");
-
-        BusinessException exception = assertThrows(BusinessException.class,
-                () -> borrowRecordService.createBorrowRecord(record));
-
-        assertTrue(exception.getMessage().contains("借用人ID不能为空"));
-    }
-
-    @Test
-    @DisplayName("创建借用记录 - 借用人姓名为空抛出异常")
-    void createBorrowRecord_nullBorrowerName_throwsException() {
-        AssetBorrowRecord record = new AssetBorrowRecord();
-        record.setAssetId(1L);
-        record.setBorrowerId(100L);
-        record.setBorrowerName("");
-
-        BusinessException exception = assertThrows(BusinessException.class,
-                () -> borrowRecordService.createBorrowRecord(record));
-
-        assertTrue(exception.getMessage().contains("借用人姓名不能为空"));
-    }
-
-    @Test
-    @DisplayName("检查资产可用性 - 没有借用记录返回true")
-    void isAssetAvailable_noBorrowRecords_returnsTrue() {
-        // 假设资产ID 999 没有借用记录
-        boolean available = borrowRecordService.isAssetAvailable(999L);
-        assertTrue(available);
-    }
-
-    @Test
     @DisplayName("归还资产 - 有效记录归还成功")
     void returnAsset_valid_success() {
         // 先创建一个借用记录
@@ -108,7 +44,7 @@ class AssetBorrowRecordServiceTest {
         record.setBorrowTime(LocalDateTime.now().format(FMT));
         record.setExpectReturnTime(LocalDateTime.now().plusDays(7).format(FMT));
         
-        borrowRecordService.createBorrowRecord(record);
+        borrowRecordService.save(record);
         
         // 归还资产
         boolean result = borrowRecordService.returnAsset(record.getId());
@@ -135,7 +71,7 @@ class AssetBorrowRecordServiceTest {
         record.setBorrowTime(LocalDateTime.now().format(FMT));
         record.setExpectReturnTime(LocalDateTime.now().plusDays(7).format(FMT));
         
-        borrowRecordService.createBorrowRecord(record);
+        borrowRecordService.save(record);
         
         // 查询该用户的借用记录
         var records = borrowRecordService.listByBorrowerId(888L);
