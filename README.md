@@ -126,6 +126,18 @@ BareZen-OA/
 | 接口限流 | 是 | — | — |
 | 防重复提交 | 是 | — | — |
 
+## 插件机制的真实边界
+
+插件是编译期装配（Spring Bean + 清单文件），不是运行期热插拔，运维与二次开发需按下表理解：
+
+| 动作 | 实际行为 | 是否需要重启 |
+|:---|:---|:---|
+| 加载 / 启动 / 停用 | 只改变插件状态与门控（`@PluginGate` 挡住已停用插件的接口） | 否 |
+| 卸载 | 移除注册与清单，门控保持关闭；但插件类仍在 classpath，不会释放 | 否（但类不会卸载） |
+| 新增 / 升级插件代码 | 重新构建部署 | 是 |
+
+依赖关系在加载时校验（`checkDependencies`），依赖未满足的插件不会被启用。`PluginManifest` 的 `migrations` 等字段目前只是描述性声明，表结构由 Flyway 统一迁移（`V1` 起的共享库结构），插件不自带独立迁移执行器。
+
 ## 环境变量
 
 参考各目录下的 `.env.example`。
@@ -161,6 +173,88 @@ BareZen-OA/
 3. 会话/限流/黑名单已在 Redis，无需改造
 
 **Redis 是全局关键依赖**：多实例必须共用一套外部 Redis，不允许各实例本地各起一个。Redis 短暂不可用时：黑名单查询 fail-closed（请求返回 503）、限流降级为本地窗口（口径放宽）、定时任务锁失败跳过本轮执行。
+
+## 生产部署（Nginx + HTTPS）
+
+推荐拓扑：`Nginx（443，同域名）-> app:8080（127.0.0.1）`，MySQL 与 Redis 只在 127.0.0.1 暴露。仓库内 `backend/deploy/nginx.conf.example` 是可用的反代示例，关键约束：
+
+| 约束 | 原因 |
+|:---|:---|
+| 前后端同源 | 认证走 HttpOnly Cookie（`bz_token`），跨域需额外 CORS 且必须透传 `X-Access-Token` 续期头 |
+| `/api/` 反代到 8080 | 后端所有接口都在 `/api/**` 下，含 `/api/open/**`（API Key 鉴权，不要额外开公网端口） |
+| `/ws/` 放行 Upgrade 且读超时 > 600s | 通知用 SockJS，后端空闲超时 600s，反代先断会导致前端反复重连 |
+| `client_max_body_size 100m` | 与后端 `spring.servlet.multipart.max-file-size` 一致，否则大文件上传被 413 |
+| 屏蔽 `/doc.html`、`/v3/api-docs` | prod 已关闭 springdoc，knife4j 静态页仍会打包，反代层再挡一层 |
+
+部署步骤：
+
+```bash
+# 1. 构建前端（管理端与用户端各自一份）
+cd frontend_admin && npm ci && npm run build      # 产物 dist/
+cd ../frontend_user && npm ci && npm run build
+
+# 2. 部署静态资源
+sudo rsync -a --delete frontend_admin/dist/ /var/www/barezen-admin/
+sudo rsync -a --delete frontend_user/dist/  /var/www/barezen-user/
+
+# 3. 启动后端（数据库/Redis 密码与 JWT 密钥必须显式注入）
+cd backend
+export DB_PASSWORD=*** REDIS_PASSWORD=*** JWT_SECRET="$(openssl rand -base64 32)"
+export CORS_ALLOWED_ORIGINS=https://oa.example.com
+export WEBSOCKET_ALLOWED_ORIGINS=https://oa.example.com
+docker compose up -d --build
+
+# 4. 健康检查（容器 HEALTHCHECK 也在用同一个地址）
+curl -fsS http://127.0.0.1:8080/api/common/v1/health
+
+# 5. 反代
+sudo cp deploy/nginx.conf.example /etc/nginx/conf.d/barezen.conf
+sudo nginx -t && sudo systemctl reload nginx
+```
+
+上线后核对项：启动日志出现 `调度模式: name=..., clustered=false`；`/doc.html` 返回 404；日志文件 `/app/logs/barezen.log` 有业务 INFO（生产已把 `com.linan` 调到 INFO）；上传一个附件确认 `/app/uploads` 可写。
+
+## 备份与恢复
+
+备份接口 `POST /api/system/v1/backup/create`（需 `system:backup:add` 权限，管理员账号）调用容器内 `mysqldump`，产物落在 `BAREZEN_BACKUP_PATH`（compose 默认挂载命名卷 `app-backup` 到 `/app/backup`），保留 30 天。
+
+启动时会自检备份环境，日志为：
+
+```
+数据库备份环境就绪: dir=/app/backup, dumpCommand=mysqldump
+```
+
+若显示 `mysqldump 不可用`，说明镜像缺少 `mariadb-client`（Dockerfile 已内置），或 `barezen.mysqldump-command` 指向了不存在的路径。
+
+恢复演练（务必先在临时库验证，不要直接覆盖生产库）：
+
+```bash
+# 1. 取最新备份文件
+docker compose exec app sh -c 'ls -lt /app/backup | head -3'
+docker cp "$(docker compose ps -q app):/app/backup/<备份文件名>.sql" ./restore-check.sql
+
+# 2. 导入临时库验证
+mysql -h127.0.0.1 -P3306 -uroot -p -e 'CREATE DATABASE barezen_restore_check'
+mysql -h127.0.0.1 -P3306 -uroot -p barezen_restore_check < ./restore-check.sql
+mysql -h127.0.0.1 -P3306 -uroot -p barezen_restore_check -e 'SHOW TABLES' | wc -l
+
+# 3. 演练后清理
+mysql -h127.0.0.1 -P3306 -uroot -p -e 'DROP DATABASE barezen_restore_check'
+```
+
+真实恢复（停机窗口内执行）：`docker compose stop app` -> 导入生产库 -> `docker compose start app`。Flyway 会校验已执行版本，恢复的库版本低于代码要求时会自动补齐迁移。
+
+## 升级与回滚
+
+```bash
+# 升级：拉取代码后重建镜像（Flyway 迁移在启动时自动执行）
+git pull && docker compose up -d --build
+
+# 回滚：回退到上一个提交并重建
+git checkout <上一个上线提交> && docker compose up -d --build
+```
+
+注意：数据库迁移是只前不退的。回滚代码前先确认上一版本能否在已迁移的库结构上运行（新增列一般兼容，删列/改语义不兼容）。需要回滚数据时用升级前的备份恢复。
 
 ## 安全注意事项
 

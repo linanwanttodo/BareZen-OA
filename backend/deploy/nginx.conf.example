@@ -1,0 +1,124 @@
+# BareZen OA 生产反向代理示例（Nginx）
+#
+# 用法：
+#   1. 复制到 /etc/nginx/conf.d/barezen.conf，按实际域名与证书路径替换 <占位符>
+#   2. nginx -t 通过后 systemctl reload nginx
+#
+# 设计要点（与后端实现强绑定，改动前先读注释）：
+#   - 前后端同源：管理端与用户端都走同一个域名，/api 与 /ws 反代到后端，其余路径为前端静态文件。
+#     同源部署不触发 CORS，也不会丢失 X-Access-Token 滑动续期头。
+#   - 认证靠 HttpOnly Cookie（bz_token），因此必须同源；跨域部署需自行配置 CORS 并透传 X-Access-Token。
+#   - /ws/ 必须放行 Upgrade，且读超时要大于后端 websocket 空闲超时（默认 600s）。
+#   - 上传上限与后端 multipart 限制保持一致（100MB）。
+#   - /doc.html 与 /v3/api-docs 在 prod 已关闭，这里再兜一层，避免探针扫到接口文档页。
+
+upstream barezen_backend {
+    server 127.0.0.1:8080;
+    keepalive 32;
+}
+
+# HTTP 全量跳 HTTPS
+server {
+    listen 80;
+    server_name <OA域名>;
+    return 301 https://$host$request_uri;
+}
+
+server {
+    listen 443 ssl;
+    # nginx >= 1.25.1 用 http2 on;，更早版本改为 listen 443 ssl http2;
+    http2 on;
+    server_name <OA域名>;
+
+    ssl_certificate     <证书路径>/fullchain.pem;
+    ssl_certificate_key <私钥路径>/privkey.pem;
+    ssl_protocols       TLSv1.2 TLSv1.3;
+    ssl_ciphers         HIGH:!aNULL:!MD5;
+    ssl_session_cache   shared:SSL:10m;
+    ssl_session_timeout 10m;
+
+    # 后端已返回 HSTS/nosniff/DENY/CSP，这里只补 Nginx 自身处理的响应
+    add_header X-Content-Type-Options nosniff always;
+    add_header Referrer-Policy no-referrer always;
+
+    # 上传上限：与后端 spring.servlet.multipart.max-file-size（100MB）一致
+    client_max_body_size 100m;
+    client_body_timeout 60s;
+
+    # 管理端静态文件目录（npm run build 产物）
+    root /var/www/barezen-admin;
+    index index.html;
+
+    access_log /var/log/nginx/barezen.access.log;
+    error_log  /var/log/nginx/barezen.error.log warn;
+
+    gzip on;
+    gzip_min_length 1k;
+    gzip_comp_level 6;
+    gzip_types text/plain text/css application/json application/javascript application/xml+rss image/svg+xml;
+
+    # 接口文档与 OpenAPI 描述：生产不对外
+    location = /doc.html { return 404; }
+    location = /swagger-ui.html { return 404; }
+    location ^~ /v3/api-docs { return 404; }
+    location ^~ /webjars/ { return 404; }
+
+    # 后端 API
+    location /api/ {
+        proxy_pass http://barezen_backend;
+        proxy_http_version 1.1;
+        proxy_set_header Host              $host;
+        proxy_set_header X-Real-IP         $remote_addr;
+        proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Connection        "";
+
+        # 后端开启 trust-proxy-headers 后才会读取 X-Forwarded-For，否则用 RemoteAddr
+        # 打开方式：BAREZEN_TRUST_PROXY_HEADERS=true（compose 环境变量）
+        proxy_connect_timeout 5s;
+        proxy_send_timeout    60s;
+
+        # 备份导出等长耗时接口（同步执行 mysqldump）需要更长读超时；
+        # 如已改为异步导出，可降到 60s
+        proxy_read_timeout 300s;
+    }
+
+    # WebSocket（SockJS 握手与消息通道）
+    location /ws/ {
+        proxy_pass http://barezen_backend;
+        proxy_http_version 1.1;
+        proxy_set_header Host              $host;
+        proxy_set_header X-Real-IP         $remote_addr;
+        proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Upgrade           $http_upgrade;
+        proxy_set_header Connection        "upgrade";
+
+        # 必须大于后端 websocket 空闲超时（默认 600s），否则连接被反代提前断开
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;
+        proxy_buffering off;
+    }
+
+    # 头像等 /profile 静态映射由后端提供（需登录鉴权，不能直连文件系统）
+    location /profile/ {
+        proxy_pass http://barezen_backend;
+        proxy_set_header Host              $host;
+        proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
+    # 前端构建产物：带 hash 的资源长缓存，index.html 不缓存
+    location /assets/ {
+        expires 1y;
+        add_header Cache-Control "public, immutable";
+        try_files $uri =404;
+    }
+
+    location / {
+        try_files $uri $uri/ /index.html;
+    }
+
+    # 用户端若单独域名，复制一份 server 块，改 server_name 与 root 为 frontend_user 产物
+    # 用户端同样只反代 /api 与 /ws，不额外开端口
+}
