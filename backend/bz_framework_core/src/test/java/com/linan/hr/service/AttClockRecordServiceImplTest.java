@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.linan.core.common.exception.BusinessException;
 import com.linan.hr.entity.AttClockRecord;
+import com.linan.hr.entity.AttOvertimeRequest;
 import com.linan.hr.mapper.AttClockRecordMapper;
 import com.linan.hr.service.impl.AttClockRecordServiceImpl;
 import com.linan.system.service.ISysConfigService;
@@ -300,8 +301,16 @@ class AttClockRecordServiceImplTest {
             AttClockRecord existing = existingRecord(
                     LocalDateTime.of(2026, 3, 14, 8, 55), null, "normal");
             when(clockMapper.selectOne(any(), anyBoolean())).thenReturn(existing);
+            when(configService.selectConfigByKey("hr.attendance.work_start_time")).thenReturn("09:00");
             when(configService.selectConfigByKey("hr.attendance.work_end_time")).thenReturn("18:00");
-            when(overtimeService.count(any())).thenReturn(1L);
+            AttOvertimeRequest overtime = new AttOvertimeRequest();
+            overtime.setUserId(USER_ID);
+            overtime.setOvertimeDate("2026-03-14");
+            overtime.setStartTime("2026-03-14 17:00");
+            overtime.setEndTime("2026-03-14 19:00");
+            overtime.setStatus("1");
+            when(overtimeService.list(org.mockito.ArgumentMatchers.<com.baomidou.mybatisplus.core.conditions.Wrapper<AttOvertimeRequest>>any()))
+                    .thenReturn(List.of(overtime));
             when(clockMapper.update(any(), any())).thenReturn(1);
 
             AttClockRecord result = clockService.clockOut(USER_ID, USER_NAME,
@@ -334,7 +343,10 @@ class AttClockRecordServiceImplTest {
             AttClockRecord existing = existingRecord(
                     LocalDateTime.of(2026, 3, 14, 8, 55), null, "normal");
             when(clockMapper.selectOne(any(), anyBoolean())).thenReturn(existing);
+            when(configService.selectConfigByKey("hr.attendance.work_start_time")).thenReturn("09:00");
             when(configService.selectConfigByKey("hr.attendance.work_end_time")).thenReturn("18:00");
+            when(overtimeService.list(org.mockito.ArgumentMatchers.<com.baomidou.mybatisplus.core.conditions.Wrapper<AttOvertimeRequest>>any()))
+                    .thenReturn(List.of());
             when(clockMapper.update(any(), any())).thenReturn(1);
 
             AttClockRecord result = clockService.clockOut(USER_ID, USER_NAME,
@@ -343,7 +355,116 @@ class AttClockRecordServiceImplTest {
             assertEquals(30, result.getEarlyMinutes());
             assertEquals("early", result.getStatus());
             verify(leaveService).count(any());
-            verify(overtimeService).count(any());
+            verify(overtimeService).list(org.mockito.ArgumentMatchers.<com.baomidou.mybatisplus.core.conditions.Wrapper<AttOvertimeRequest>>any());
+        }
+
+        @Test
+        @DisplayName("跨夜班：次日凌晨下班正常，不算早退")
+        void overnight_nextDay_normalOut() {
+            AttClockRecord existing = existingRecord(
+                    LocalDateTime.of(2026, 3, 14, 22, 0), null, "normal");
+            when(clockMapper.selectOne(any(), anyBoolean())).thenReturn(existing);
+            when(configService.selectConfigByKey("hr.attendance.work_start_time")).thenReturn("22:00");
+            when(configService.selectConfigByKey("hr.attendance.work_end_time")).thenReturn("06:00");
+            when(clockMapper.update(any(), any())).thenReturn(1);
+
+            AttClockRecord result = clockService.clockOut(USER_ID, USER_NAME,
+                    LocalDateTime.of(2026, 3, 15, 6, 0));
+
+            assertEquals(0, result.getEarlyMinutes(), "06:00 恰为次日下班时刻");
+        }
+
+        @Test
+        @DisplayName("跨夜班：提前到 23:30 下班记早退（基准是次日 06:00）")
+        void overnight_earlyBeforeMidnight() {
+            AttClockRecord existing = existingRecord(
+                    LocalDateTime.of(2026, 3, 14, 22, 0), null, "normal");
+            when(clockMapper.selectOne(any(), anyBoolean())).thenReturn(existing);
+            when(configService.selectConfigByKey("hr.attendance.work_start_time")).thenReturn("22:00");
+            when(configService.selectConfigByKey("hr.attendance.work_end_time")).thenReturn("06:00");
+            when(clockMapper.update(any(), any())).thenReturn(1);
+
+            AttClockRecord result = clockService.clockOut(USER_ID, USER_NAME,
+                    LocalDateTime.of(2026, 3, 14, 23, 30));
+
+            assertEquals(390, result.getEarlyMinutes(), "23:30 距次日 06:00 为 6.5 小时");
+            assertEquals("early", result.getStatus());
+        }
+
+        @Test
+        @DisplayName("跨夜班：超过下班时刻打卡不罚早退")
+        void overnight_afterEndOverdue() {
+            AttClockRecord existing = existingRecord(
+                    LocalDateTime.of(2026, 3, 14, 22, 0), null, "normal");
+            when(clockMapper.selectOne(any(), anyBoolean())).thenReturn(existing);
+            when(configService.selectConfigByKey("hr.attendance.work_start_time")).thenReturn("22:00");
+            when(configService.selectConfigByKey("hr.attendance.work_end_time")).thenReturn("06:00");
+            when(clockMapper.update(any(), any())).thenReturn(1);
+
+            AttClockRecord result = clockService.clockOut(USER_ID, USER_NAME,
+                    LocalDateTime.of(2026, 3, 15, 6, 30));
+
+            assertEquals(0, result.getEarlyMinutes(), "超时下班不记早退");
+        }
+
+        @Test
+        @DisplayName("跨夜班：次日凌晨打卡命中昨天的班次记录")
+        void overnight_recordFromYesterday() {
+            AttClockRecord yesterdayShift = existingRecord(
+                    LocalDateTime.of(2026, 3, 14, 22, 0), null, "normal");
+            when(clockMapper.selectOne(any(), anyBoolean()))
+                    .thenReturn(null)           // 先查今天（3/15）无记录
+                    .thenReturn(yesterdayShift); // 再查昨天（3/14）命中
+            when(configService.selectConfigByKey("hr.attendance.work_start_time")).thenReturn("22:00");
+            when(configService.selectConfigByKey("hr.attendance.work_end_time")).thenReturn("06:00");
+            when(clockMapper.update(any(), any())).thenReturn(1);
+
+            AttClockRecord result = clockService.clockOut(USER_ID, USER_NAME,
+                    LocalDateTime.of(2026, 3, 15, 5, 0));
+
+            assertEquals(60, result.getEarlyMinutes(), "以记录 clockDate=3/14 的次日 06:00 为基准");
+            assertEquals(LocalDateTime.of(2026, 3, 15, 5, 0), result.getClockOutTime());
+        }
+
+        @Test
+        @DisplayName("跨零点加班单（3/14 22:00 至 3/15 06:00）覆盖次日凌晨下班 → 豁免早退")
+        void overnight_overtimeCrossMidnight() {
+            AttClockRecord existing = existingRecord(
+                    LocalDateTime.of(2026, 3, 14, 22, 0), null, "normal");
+            when(clockMapper.selectOne(any(), anyBoolean())).thenReturn(existing);
+            when(configService.selectConfigByKey("hr.attendance.work_start_time")).thenReturn("22:00");
+            when(configService.selectConfigByKey("hr.attendance.work_end_time")).thenReturn("06:00");
+            AttOvertimeRequest overtime = new AttOvertimeRequest();
+            overtime.setUserId(USER_ID);
+            overtime.setOvertimeDate("2026-03-14");
+            overtime.setStartTime("2026-03-14 22:00");
+            overtime.setEndTime("2026-03-15 06:00");
+            overtime.setStatus("1");
+            when(overtimeService.list(org.mockito.ArgumentMatchers.<com.baomidou.mybatisplus.core.conditions.Wrapper<AttOvertimeRequest>>any()))
+                    .thenReturn(List.of(overtime));
+            when(clockMapper.update(any(), any())).thenReturn(1);
+
+            AttClockRecord result = clockService.clockOut(USER_ID, USER_NAME,
+                    LocalDateTime.of(2026, 3, 15, 3, 0));
+
+            assertEquals(0, result.getEarlyMinutes(), "加班时段内凌晨打卡不记早退");
+        }
+
+        @Test
+        @DisplayName("白班回归：18:00 下班基准不变")
+        void dayShift_regression_unchanged() {
+            AttClockRecord existing = existingRecord(
+                    LocalDateTime.of(2026, 3, 14, 8, 55), null, "normal");
+            when(clockMapper.selectOne(any(), anyBoolean())).thenReturn(existing);
+            when(configService.selectConfigByKey("hr.attendance.work_start_time")).thenReturn("09:00");
+            when(configService.selectConfigByKey("hr.attendance.work_end_time")).thenReturn("18:00");
+            when(clockMapper.update(any(), any())).thenReturn(1);
+
+            AttClockRecord result = clockService.clockOut(USER_ID, USER_NAME,
+                    LocalDateTime.of(2026, 3, 14, 17, 30));
+
+            assertEquals(30, result.getEarlyMinutes());
+            assertEquals("early", result.getStatus());
         }
 
         @Test

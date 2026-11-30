@@ -20,6 +20,8 @@ import org.springframework.stereotype.Service;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.Duration;
+import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.YearMonth;
 import java.time.format.DateTimeFormatter;
@@ -111,8 +113,15 @@ public class AttClockRecordServiceImpl extends ServiceImpl<AttClockRecordMapper,
     @Override
     public AttClockRecord clockOut(Long userId, String userName, LocalDateTime now) {
         requireLogin(userId);
-        LocalDate date = now.toLocalDate();
-        AttClockRecord existing = getTodayRecord(userId, date);
+        LocalTime workStart = parseRuleTime(KEY_WORK_START, DEFAULT_WORK_START);
+        LocalTime workEnd = parseRuleTime(KEY_WORK_END, DEFAULT_WORK_END);
+        boolean overnight = isOvernightSchedule(workStart, workEnd);
+
+        // 跨夜班：次日凌晨下班，clock_date 仍是上一天的班次日期，先查今天再查昨天
+        AttClockRecord existing = getTodayRecord(userId, now.toLocalDate());
+        if (existing == null && overnight) {
+            existing = getTodayRecord(userId, now.toLocalDate().minusDays(1));
+        }
         if (existing == null) {
             throw new BusinessException("请先打卡上班");
         }
@@ -120,11 +129,12 @@ public class AttClockRecordServiceImpl extends ServiceImpl<AttClockRecordMapper,
             throw new BusinessException("今日已打卡下班，请勿重复打卡");
         }
 
-        LocalTime workEnd = parseRuleTime(KEY_WORK_END, DEFAULT_WORK_END);
-        int early = computeEarlyMinutes(now.toLocalTime(), workEnd);
-        // 已批准请假/加班单覆盖下班时刻 → 豁免早退（加班单按加班日期 + 时段覆盖判定）
+        // 早退基准 = 班次日期的实际下班时刻（跨夜班为次日 workEnd）
+        LocalDateTime workEndDateTime = resolveClockEndDateTime(existing.getClockDate(), workStart, workEnd);
+        int early = computeEarlyMinutes(now, workEndDateTime);
+        // 已批准请假/加班单覆盖下班时刻 → 豁免早退（加班时段按完整日期时间判定，支持跨零点）
         if (early > 0 && (isCoveredByApprovedLeave(userId, now)
-                || isCoveredByApprovedOvertime(userId, date, now))) {
+                || isCoveredByApprovedOvertime(userId, existing.getClockDate(), now))) {
             early = 0;
         }
         String status = existing.getStatus();
@@ -194,15 +204,51 @@ public class AttClockRecordServiceImpl extends ServiceImpl<AttClockRecordMapper,
                 .ge(AttLeaveRequest::getEndTime, t)) > 0;
     }
 
-    /** 当日存在已批准加班单（加班日期=打卡日）且时段覆盖下班打卡时刻 */
-    private boolean isCoveredByApprovedOvertime(Long userId, LocalDate date, LocalDateTime clockTime) {
-        String t = clockTime.format(DT);
-        return overtimeService.count(new LambdaQueryWrapper<AttOvertimeRequest>()
+    /**
+     * 已批准加班单时段覆盖下班打卡时刻。
+     * start_time/end_time 存完整 "yyyy-MM-dd HH:mm"，跨夜加班单 end 本就在次日，
+     * 用日期时间直接比较；解析失败回退旧的当日字符串比较
+     */
+    private boolean isCoveredByApprovedOvertime(Long userId, LocalDate clockDate, LocalDateTime clockTime) {
+        List<AttOvertimeRequest> approved = overtimeService.list(new LambdaQueryWrapper<AttOvertimeRequest>()
                 .eq(AttOvertimeRequest::getUserId, userId)
-                .eq(AttOvertimeRequest::getStatus, APPROVED)
-                .eq(AttOvertimeRequest::getOvertimeDate, date.toString())
-                .le(AttOvertimeRequest::getStartTime, t)
-                .ge(AttOvertimeRequest::getEndTime, t)) > 0;
+                .eq(AttOvertimeRequest::getStatus, APPROVED));
+        for (AttOvertimeRequest request : approved) {
+            if (overtimeWindowCovers(request, clockDate, clockTime)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean overtimeWindowCovers(AttOvertimeRequest request, LocalDate clockDate, LocalDateTime clockTime) {
+        try {
+            LocalDate startDate = LocalDate.parse(request.getOvertimeDate().trim());
+            LocalDateTime start = LocalDateTime.parse(request.getStartTime().trim(), DT);
+            LocalDateTime end = LocalDateTime.parse(request.getEndTime().trim(), DT);
+            if (!start.isBefore(end)) {
+                return false;
+            }
+            return !clockTime.isBefore(start) && !clockTime.isAfter(end);
+        } catch (Exception e) {
+            // 旧数据或异常格式：回退到"加班日期=打卡日"的当日字符串比较
+            String t = clockTime.format(DT);
+            return clockDate.toString().equals(request.getOvertimeDate())
+                    && request.getStartTime() != null && request.getEndTime() != null
+                    && request.getStartTime().compareTo(t) <= 0
+                    && request.getEndTime().compareTo(t) >= 0;
+        }
+    }
+
+    /** 跨夜班：下班时刻 <= 上班时刻（如 22:00 上班 06:00 下班） */
+    private boolean isOvernightSchedule(LocalTime workStart, LocalTime workEnd) {
+        return !workEnd.isAfter(workStart);
+    }
+
+    /** 班次日期的实际下班时刻：跨夜班为次日 workEnd，否则当天 workEnd */
+    private LocalDateTime resolveClockEndDateTime(LocalDate clockDate, LocalTime workStart, LocalTime workEnd) {
+        LocalDate endDate = isOvernightSchedule(workStart, workEnd) ? clockDate.plusDays(1) : clockDate;
+        return endDate.atTime(workEnd);
     }
 
     /** 迟到分钟 = 实际打卡时间 - (上班时间 + 宽容分钟)，未超过为 0 */
@@ -214,12 +260,12 @@ public class AttClockRecordServiceImpl extends ServiceImpl<AttClockRecordMapper,
         return 0;
     }
 
-    /** 早退分钟 = 下班时间 - 实际打卡时间，未提前为 0 */
-    private int computeEarlyMinutes(LocalTime clockTime, LocalTime workEnd) {
-        if (clockTime.isBefore(workEnd)) {
-            return (int) Duration.between(clockTime, workEnd).toMinutes();
+    /** 早退分钟 = 实际下班时刻距下班时刻的提前量，未提前或已超时为 0 */
+    private int computeEarlyMinutes(LocalDateTime clockOutTime, LocalDateTime workEndDateTime) {
+        if (!clockOutTime.isBefore(workEndDateTime)) {
+            return 0;
         }
-        return 0;
+        return (int) Duration.between(clockOutTime, workEndDateTime).toMinutes();
     }
 
     /** 读取 HH:mm 格式规则，非法或缺失回退默认值 */
