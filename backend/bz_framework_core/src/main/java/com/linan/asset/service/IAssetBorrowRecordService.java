@@ -38,6 +38,9 @@ public interface IAssetBorrowRecordService extends IService<AssetBorrowRecord> {
     /**
      * 创建借用记录
      *
+     * <p>仅写入记录，资产状态检查与应用是「先查后改」，并发下可能双借。
+     * 借用入口请统一走 {@code AssetItemService#borrowAsset}（原子状态流转）。</p>
+     *
      * @param record 借用记录
      * @throws IllegalArgumentException 参数不合法
      */

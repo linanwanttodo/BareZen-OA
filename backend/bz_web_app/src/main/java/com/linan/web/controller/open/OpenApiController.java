@@ -71,7 +71,7 @@ public class OpenApiController {
      * 查询指定用户待审批的请假单（供外部系统聚合待办）
      *
      * <p>查询范围锁定为 API Key 绑定的用户（openApiUserId，由拦截器写入），
-     * 外部系统不能再传任意 userId 查他人数据；未绑定用户的 Key 调用返回 403。
+     * 外部系统不能再传任意 userId 查他人数据；未绑定用户的 Key 调用返回业务错误（HTTP 200 + 错误码），且不查库。
      * 接口限流防外部系统异常调用打爆数据库；响应不携带请假事由等敏感字段。</p>
      */
     @OpenScope("open:approval:read")

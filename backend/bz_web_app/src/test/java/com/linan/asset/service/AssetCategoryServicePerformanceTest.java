@@ -150,8 +150,7 @@ class AssetCategoryServicePerformanceTest {
     @Test
     @DisplayName("内存占用测试 - 插入大量数据")
     void memoryUsage_largeData() {
-        Runtime runtime = Runtime.getRuntime();
-        long initialMemory = runtime.totalMemory() - runtime.freeMemory();
+        long initialMemory = usedHeapAfterGc();
 
         // 插入大量数据
         for (int i = 0; i < 1000; i++) {
@@ -166,12 +165,30 @@ class AssetCategoryServicePerformanceTest {
             }
         }
 
-        long peakMemory = runtime.totalMemory() - runtime.freeMemory();
+        long peakMemory = usedHeapAfterGc();
         long memoryIncrease = peakMemory - initialMemory;
 
         System.out.println("插入1000条记录内存增加: " + (memoryIncrease / 1024 / 1024) + "MB");
         
         // 内存增加应该在合理范围内（不超过100MB）
         assertTrue(memoryIncrease < 100 * 1024 * 1024, "内存增加应在100MB以内");
+    }
+
+    /**
+     * 先触发 GC 再取堆占用：直接读 totalMemory-freeMemory 会把同一 JVM 里其它测试遗留的垃圾算进来，
+     * 导致内存断言随机失败。多次触发并短暂等待，让测量接近真实存活对象占用。
+     */
+    private static long usedHeapAfterGc() {
+        Runtime runtime = Runtime.getRuntime();
+        for (int i = 0; i < 3; i++) {
+            System.gc();
+            try {
+                Thread.sleep(50);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                break;
+            }
+        }
+        return runtime.totalMemory() - runtime.freeMemory();
     }
 }
