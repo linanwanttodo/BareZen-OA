@@ -59,6 +59,12 @@ dependencies {
 
     // 测试依赖（由根构建脚本统一管理版本）
     testImplementation("org.springframework.boot:spring-boot-starter-test")
+
+    // Testcontainers：E2E 用真实容器（本机已有 mysql:8.0 / redis:7.0 镜像，无需拉取）
+    testImplementation(platform("org.testcontainers:testcontainers-bom:1.19.8"))
+    testImplementation("org.testcontainers:testcontainers")
+    testImplementation("org.testcontainers:junit-jupiter")
+    testImplementation("org.testcontainers:mysql")
 }
 
 tasks.test {

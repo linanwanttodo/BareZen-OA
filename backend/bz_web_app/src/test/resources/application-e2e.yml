@@ -1,0 +1,52 @@
+# ============================================
+# BareZen OA E2E 测试环境配置
+# ============================================
+# 说明：E2E 测试用 Testcontainers 拉起独立 MySQL 与 Redis（本地镜像，
+#       不依赖外网），@DynamicPropertySource 在运行期覆盖以下占位符；
+#       应用全栈真实启动（RANDOM_PORT），Flyway 全量迁移 + V3 种子数据。
+# 本文件只提供占位默认值，真实连接信息由容器注入。
+
+spring:
+  application:
+    name: BareZen-OA-E2E
+
+  datasource:
+    url: jdbc:mysql://${DB_HOST:localhost}:${DB_PORT:33060}/${DB_NAME:barezen_e2e}?useUnicode=true&characterEncoding=utf-8&sslMode=${DB_SSL_MODE:PREFERRED}&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&createDatabaseIfNotExist=true
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    username: ${DB_USER:e2e}
+    password: ${DB_PASSWORD:e2e}
+    hikari:
+      maximum-pool-size: 5
+      minimum-idle: 1
+
+  sql:
+    init:
+      mode: never
+
+  flyway:
+    enabled: true
+
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6390}
+      database: 0
+
+server:
+  port: 0
+
+jwt:
+  secret: e2e-test-jwt-secret-0123456789abcdef0123456789abcdef
+  expiration: 3600000
+
+barezen:
+  upload-path: ./uploads-e2e
+  storage:
+    type: local
+
+security:
+  trust-proxy-headers: false
+
+logging:
+  level:
+    com.linan: INFO
