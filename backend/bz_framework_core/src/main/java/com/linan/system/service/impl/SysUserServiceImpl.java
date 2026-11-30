@@ -168,12 +168,25 @@ public class SysUserServiceImpl extends ServiceImpl<SysUserMapper, SysUser> impl
             user.setPassword(null);
         }
 
+        // 编辑接口也不能绕过停用护栏：状态字段非空且为停用时，按 changeUserStatus 的规则校验
+        boolean disabling = "1".equals(user.getStatus());
+        if (user.getStatus() != null && !"0".equals(user.getStatus()) && !disabling) {
+            throw new BusinessException("状态值不合法");
+        }
+        if (disabling) {
+            Long operatorId = AuthInterceptor.getCurrentUserId();
+            if (operatorId != null && operatorId.equals(user.getId())) {
+                throw new BusinessException("不能停用当前登录账号");
+            }
+            guardAdminLoss(user.getId());
+        }
+
         boolean ok = this.updateById(user);
         if (!ok) {
             throw new BusinessException("更新用户失败");
         }
-        // 管理端改密后旧令牌立即失效，不能沿用至自然过期
-        if (user.getPassword() != null) {
+        // 管理端改密或停用后旧令牌立即失效，不能沿用至自然过期
+        if (user.getPassword() != null || disabling) {
             tokenRevocationService.kickAllTokensAfter(user.getId(), System.currentTimeMillis());
         }
     }

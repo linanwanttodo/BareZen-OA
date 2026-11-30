@@ -192,4 +192,43 @@ class SysUserAdminGuardTest {
         service.updateUser(noPassword);
         verify(tokenRevocationService, never()).kickAllTokensAfter(anyLong(), anyLong());
     }
+
+    @Test
+    @DisplayName("updateUser：带状态字段停用最后一个管理员，拒绝（不能从编辑接口绕过）")
+    void updateUser_disableLastAdmin_throws() {
+        when(roleMapper.countActiveAdminUsers()).thenReturn(1L);
+        com.linan.system.entity.SysUser user = adminUser();
+        user.setStatus("1");
+
+        BusinessException ex = assertThrows(BusinessException.class, () -> service.updateUser(user));
+
+        assertEquals("系统必须保留至少一个启用状态的管理员，不能删除或停用该账号", ex.getMessage());
+        verify(userMapper, never()).updateById(any(com.linan.system.entity.SysUser.class));
+    }
+
+    @Test
+    @DisplayName("updateUser：停用他人后吊销其令牌")
+    void updateUser_disableOther_kicks() {
+        when(roleMapper.countActiveAdminUsers()).thenReturn(2L);
+        when(userMapper.updateById(any(com.linan.system.entity.SysUser.class))).thenReturn(1);
+        com.linan.system.entity.SysUser user = adminUser();
+        user.setStatus("1");
+
+        service.updateUser(user);
+
+        verify(userMapper).updateById(any(com.linan.system.entity.SysUser.class));
+        verify(tokenRevocationService).kickAllTokensAfter(eq(TARGET_ADMIN_ID), anyLong());
+    }
+
+    @Test
+    @DisplayName("updateUser：状态值非法，拒绝")
+    void updateUser_illegalStatus_throws() {
+        com.linan.system.entity.SysUser user = adminUser();
+        user.setStatus("9");
+
+        BusinessException ex = assertThrows(BusinessException.class, () -> service.updateUser(user));
+
+        assertEquals("状态值不合法", ex.getMessage());
+        verify(userMapper, never()).updateById(any(com.linan.system.entity.SysUser.class));
+    }
 }
