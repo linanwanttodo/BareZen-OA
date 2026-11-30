@@ -43,6 +43,10 @@ public class ApprovalFlowFacadeImpl implements ApprovalFlowFacade {
     @org.springframework.transaction.annotation.Transactional(rollbackFor = Exception.class)
     public void submit(String bizType, Long bizId, Long assigneeId, String assigneeName,
                        Long operatorId, String operatorName) {
+        if (assigneeId != null && assigneeId.equals(operatorId)) {
+            // 指定自己为第一节点审批人会形成死流程：审批阶段禁止自审，该节点无人可推进
+            throw new BusinessException("不能指定自己作为审批人");
+        }
         boolean started = flowEngine.start(bizType, bizId, assigneeId, assigneeName);
         if (!started) {
             // 业务单已落库但无审批节点时，单据会永久停在待审批且无人可处理。

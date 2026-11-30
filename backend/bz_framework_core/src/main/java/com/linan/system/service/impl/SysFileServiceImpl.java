@@ -42,6 +42,9 @@ public class SysFileServiceImpl extends ServiceImpl<SysFileMapper, SysFile> impl
     /** 文件存储抽象（local=本地磁盘 / s3=对象存储），由 barezen.storage.type 决定 */
     private final FileStorage storage;
 
+    /** 文件夹树最大展开深度，防止 parent_id 成环时无限展开 */
+    private static final int MAX_FOLDER_DEPTH = 32;
+
     /** 允许上传的文件后缀白名单（空=不限制）
      * 注意：故意排除 svg/html 等可内联执行脚本的类型——上传目录经 /profile 静态映射
      * 按原 content-type 直接输出，SVG 被直接导航时可在同源执行脚本（存储型 XSS）。
@@ -286,7 +289,7 @@ public class SysFileServiceImpl extends ServiceImpl<SysFileMapper, SysFile> impl
         folder.setFolderId(parentId != null ? parentId : 0L);
         folder.setScope(StringUtils.hasText(scope) ? scope : "admin");
         folder.setFileType("folder");
-        folder.setStorageType("local");
+        folder.setStorageType(storage.getType());
         folder.setSortOrder(0);
         this.save(folder);
         return folder;
@@ -372,26 +375,34 @@ public class SysFileServiceImpl extends ServiceImpl<SysFileMapper, SysFile> impl
 
     /** 递归删除文件夹下所有子文件/子文件夹（仅 DB 记录，物理路径收集后统一清理） */
     private void removeChildrenRecursively(Long folderId, List<String> physicalPaths) {
-        List<SysFile> children = this.list(new LambdaQueryWrapper<SysFile>()
-                .eq(SysFile::getFolderId, folderId)
-                .eq(SysFile::getDelFlag, 0));
         List<Long> idsToDelete = new ArrayList<>();
-        collectChildrenIds(children, idsToDelete, physicalPaths);
+        List<Long> levelFolderIds = new ArrayList<>();
+        levelFolderIds.add(folderId);
+        int depth = 0;
+        // 逐层一次 in 查询：把 O(节点数) 次查库降为 O(层级)，并限制深度防 parent_id 成环时无限展开
+        while (!levelFolderIds.isEmpty() && depth < MAX_FOLDER_DEPTH) {
+            List<SysFile> children = this.list(new LambdaQueryWrapper<SysFile>()
+                    .in(SysFile::getFolderId, levelFolderIds)
+                    .eq(SysFile::getDelFlag, 0));
+            if (children.isEmpty()) {
+                break;
+            }
+            List<Long> nextLevel = new ArrayList<>();
+            for (SysFile child : children) {
+                if (child.getIsFolder() != null && child.getIsFolder() == 1) {
+                    nextLevel.add(child.getId());
+                }
+                collectPhysicalPaths(child, physicalPaths);
+                idsToDelete.add(child.getId());
+            }
+            levelFolderIds = nextLevel;
+            depth++;
+        }
+        if (!levelFolderIds.isEmpty()) {
+            log.warn("文件夹树超过 {} 层，已停止继续展开: rootFolderId={}", MAX_FOLDER_DEPTH, folderId);
+        }
         if (!idsToDelete.isEmpty()) {
             this.removeByIds(idsToDelete);
-        }
-    }
-
-    private void collectChildrenIds(List<SysFile> nodes, List<Long> ids, List<String> physicalPaths) {
-        for (SysFile child : nodes) {
-            if (child.getIsFolder() != null && child.getIsFolder() == 1) {
-                List<SysFile> subChildren = this.list(new LambdaQueryWrapper<SysFile>()
-                        .eq(SysFile::getFolderId, child.getId())
-                        .eq(SysFile::getDelFlag, 0));
-                collectChildrenIds(subChildren, ids, physicalPaths);
-            }
-            collectPhysicalPaths(child, physicalPaths);
-            ids.add(child.getId());
         }
     }
 

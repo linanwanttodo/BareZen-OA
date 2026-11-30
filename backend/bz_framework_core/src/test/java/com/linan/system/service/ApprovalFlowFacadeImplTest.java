@@ -122,8 +122,20 @@ class ApprovalFlowFacadeImplTest {
         verify(flowLogService, never()).record(any(), any(), any(), any(), any(), any(), any());
     }
 
-    // ==================== revoke ====================
+    @Test
+    @DisplayName("submit：指定自己为第一节点审批人时拒绝，避免形成无人可推的死流程")
+    void submit_assignSelf_rejected() {
+        facade = newFacade();
 
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> facade.submit(BIZ_TYPE, BIZ_ID, OPERATOR_ID, OPERATOR_NAME, OPERATOR_ID, OPERATOR_NAME));
+
+        assertTrue(ex.getMessage().contains("不能指定自己"), "实际: " + ex.getMessage());
+        verify(flowEngine, never()).start(any(), any(), any(), any());
+        verify(flowLogService, never()).record(any(), any(), any(), any(), any(), any(), any());
+    }
+
+    // ==================== revoke ====================
     @Test
     @DisplayName("revoke：非本人撤销抛业务异常，不触达引擎与日志")
     void revoke_notOwner_rejected() {
