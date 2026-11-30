@@ -2,6 +2,7 @@ package com.linan.web.e2e;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.linan.core.security.PasswordUtil;
 import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Test;
@@ -10,6 +11,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.client.TestRestTemplate;
 import org.springframework.data.redis.core.RedisTemplate;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
@@ -25,7 +27,9 @@ import org.testcontainers.utility.DockerImageName;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.time.Duration;
+import java.time.LocalDate;
 import java.util.Map;
+import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -76,11 +80,22 @@ class LoginFlowE2ETest {
     @Autowired
     ObjectMapper objectMapper;
 
+    @Autowired
+    JdbcTemplate jdbcTemplate;
+
     private static String adminToken;
+    private static String applicantToken;
+
+    /** E2E 申请人：只用于验证「提交 -> 审批 -> 通过」链路，id 避开自增区间 */
+    private static final long APPLICANT_ID = 9001L;
+    private static final String APPLICANT_USER = "e2e_leave_applicant";
+    private static final String APPLICANT_PASS = "E2eLeave123!";
 
     /** 种子管理员账号：V3__seed_data.sql */
     private static final String ADMIN_USER = "admin";
     private static final String ADMIN_PASS = "admin123";
+
+    private static final String LEAVE_REASON = "e2e-approval-" + UUID.randomUUID();
 
     /** 取一个真实验证码（uuid + code），与生产 generate() 同一 Redis 结构 */
     private String[] fetchCaptcha() {
@@ -105,6 +120,7 @@ class LoginFlowE2ETest {
     private ResponseEntity<String> postJson(String url, Map<String, String> payload, String token) {
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.APPLICATION_JSON);
+        headers.set("X-Requested-With", "XMLHttpRequest");
         if (token != null) {
             headers.setBearerAuth(token);
         }
@@ -176,8 +192,110 @@ class LoginFlowE2ETest {
         assertThat(body.get("code").asInt()).isNotEqualTo(200);
     }
 
+
+    private ResponseEntity<String> put(String url, String token) {
+        HttpHeaders headers = new HttpHeaders();
+        headers.set("X-Requested-With", "XMLHttpRequest");
+        if (token != null) {
+            headers.setBearerAuth(token);
+        }
+        return restTemplate.exchange(url, HttpMethod.PUT, new HttpEntity<>(headers), String.class);
+    }
+
+    private ResponseEntity<String> get(String url, String token) {
+        HttpHeaders headers = new HttpHeaders();
+        if (token != null) {
+            headers.setBearerAuth(token);
+        }
+        return restTemplate.exchange(url, HttpMethod.GET, new HttpEntity<>(headers), String.class);
+    }
+
+    private String loginAs(String username, String password) {
+        String[] captcha = fetchCaptcha();
+        ResponseEntity<String> resp = postJson("/api/auth/v1/login", Map.of(
+                "username", username,
+                "password", password,
+                "uuid", captcha[0],
+                "captchaCode", captcha[1]), null);
+        JsonNode body = readJson(resp.getBody());
+        assertThat(body.get("code").asInt()).as("%s 登录应成功: %s", username, body).isEqualTo(200);
+        String token = body.get("data").get("token").asText();
+        assertThat(token).isNotBlank();
+        return token;
+    }
+
+    /** 新建一个独立的申请人账号，避免管理员自审被流程守卫拦截 */
+    private void createApplicant() {
+        jdbcTemplate.update(
+                "INSERT INTO sys_user (id, user_name, nick_name, password, status, del_flag, sex) "
+                        + "VALUES (?, ?, ?, ?, '0', 0, '0')",
+                APPLICANT_ID, APPLICANT_USER, "E2E 申请人", PasswordUtil.encode(APPLICANT_PASS));
+        jdbcTemplate.update("INSERT INTO sys_user_role (user_id, role_id) VALUES (?, 1)", APPLICANT_ID);
+    }
+
+    private Long findPendingLeaveId(String reason) {
+        JsonNode page = readJson(get("/api/hr/v1/leaves/page?status=0&userId=" + APPLICANT_ID + "&pageNum=1&pageSize=50", adminToken).getBody());
+        assertThat(page.get("code").asInt()).as("管理员应能分页查看待审批请假: %s", page).isEqualTo(200);
+        for (JsonNode item : page.get("data").get("list")) {
+            if (reason.equals(item.path("reason").asText())) {
+                return item.get("id").asLong();
+            }
+        }
+        return null;
+    }
+
     @Test
-    @Order(6)
+    @Order(7)
+    void approvalFlow_applicantSubmitsLeave_succeeds() {
+        createApplicant();
+        applicantToken = loginAs(APPLICANT_USER, APPLICANT_PASS);
+
+        String day = LocalDate.now().plusDays(5).toString();
+        ResponseEntity<String> resp = postJson("/api/app/v1/leaves", Map.of(
+                "leaveType", "1",
+                "startTime", day + " 09:00",
+                "endTime", day + " 18:00",
+                "reason", LEAVE_REASON), applicantToken);
+        JsonNode body = readJson(resp.getBody());
+        assertThat(body.get("code").asInt()).as("申请人提交请假应成功: %s", body).isEqualTo(200);
+    }
+
+    @Test
+    @Order(8)
+    void approvalFlow_adminApproves_taskMovesToApproved() {
+        assertThat(adminToken).as("依赖 Order(1) 的登录结果").isNotBlank();
+        Long leaveId = findPendingLeaveId(LEAVE_REASON);
+        assertThat(leaveId).as("申请人提交的请假应进入待审批列表").isNotNull();
+
+        JsonNode approve = readJson(put(
+                "/api/hr/v1/leaves/" + leaveId + "/approve?action=pass&remark=e2e-approved", adminToken).getBody());
+        assertThat(approve.get("code").asInt()).as("管理员审批应成功: %s", approve).isEqualTo(200);
+
+        String leaveStatus = jdbcTemplate.queryForObject(
+                "SELECT status FROM att_leave_request WHERE id = ?", String.class, leaveId);
+        assertThat(leaveStatus).as("请假单终态应为通过(1)").isEqualTo("1");
+
+        String taskStatus = jdbcTemplate.queryForObject(
+                "SELECT status FROM approval_flow_task WHERE biz_type = 'leave' AND biz_id = ? ORDER BY node_seq LIMIT 1",
+                String.class, leaveId);
+        assertThat(taskStatus).as("审批节点应推进为通过(1)").isEqualTo("1");
+    }
+
+    @Test
+    @Order(9)
+    void approvalFlow_duplicateApprove_rejected() {
+        Long leaveId = jdbcTemplate.queryForObject(
+                "SELECT id FROM att_leave_request WHERE reason = ? ORDER BY id DESC LIMIT 1", Long.class, LEAVE_REASON);
+        assertThat(leaveId).as("依赖 Order(7) 提交的请假单").isNotNull();
+
+        JsonNode again = readJson(put(
+                "/api/hr/v1/leaves/" + leaveId + "/approve?action=pass&remark=e2e-again", adminToken).getBody());
+        assertThat(again.get("code").asInt()).as("重复审批应被拒绝: %s", again).isNotEqualTo(200);
+        assertThat(again.get("msg").asText()).containsAnyOf("已审批", "已处理", "不能重复");
+    }
+
+    @Test
+    @Order(10)
     void businessApi_withToken_returnsPage() {
         assertThat(adminToken).as("依赖 Order(1) 的登录结果").isNotBlank();
         HttpHeaders headers = new HttpHeaders();
