@@ -1,5 +1,9 @@
 # BareZen-OA — 极简模块化全栈开发骨架
 
+<div align="center">
+<img src="docs/image/logo.png" alt="BareZen-OA" width="100%"/>
+</div>
+
 （此项目正在逐渐完善打磨中，拥有良好的开发骨架）
 
 **BareZen-OA** 是一个面向现代个人开发者和小型团队的全栈开发骨架，基于 Java 21 + Spring Boot 3.2 + Vue 3.4 + TypeScript。
